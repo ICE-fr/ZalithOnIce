@@ -96,7 +96,7 @@ suspend fun computeModFingerprints(file: File): ModFingerprints = withContext(Di
         }
     }
 
-    val sha1 = digest.digest().joinToString("") { "%02x".format(it) }
+    val sha1 = digest.digest().toHexString()
     val murmur2 = MurmurHash2Incremental.computeHash(
         file = file,
         byteToSkip = CURSEFORGE_FINGERPRINT_SKIP_BYTES,

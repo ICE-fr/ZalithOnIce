@@ -103,5 +103,4 @@ class FileSink(
         runCatching { Files.deleteIfExists(temp) }
     }
 
-    private fun ByteArray.toHexString(): String = joinToString(separator = "") { "%02x".format(it) }
 }
