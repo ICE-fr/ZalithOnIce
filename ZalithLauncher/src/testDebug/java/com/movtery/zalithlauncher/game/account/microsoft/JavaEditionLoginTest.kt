@@ -22,14 +22,17 @@ class JavaEditionLoginTest {
     private val device = """{"user_code":"fixture","device_code":"test","verification_uri":"https://www.microsoft.com/link","expires_in":120,"interval":1}"""
     private val grant = """{"access_token":"fixture","refresh_token":"rotated","expires_in":3600}"""
 
-    private fun mock(reply: (HttpRequest) -> Pair<Int, String>): HttpClient =
+    private fun mock(xErr: String? = null, reply: (HttpRequest) -> Pair<Int, String>): HttpClient =
         MinecraftAuth.createHttpClient().setExecutor { client ->
             object : RequestExecutor(client) {
                 override fun execute(request: HttpRequest): HttpResponse {
                     assertEquals("https", request.getURL().protocol)
                     val (status, body) = reply(request)
                     return HttpResponse(request.getURL(), status, body.toByteArray(),
-                        mapOf("Content-Type" to listOf("application/json")))
+                        buildMap {
+                            put("Content-Type", listOf("application/json"))
+                            if (status == 401 && xErr != null) put("X-Err", listOf(xErr))
+                        })
                 }
             }
         }
@@ -195,5 +198,55 @@ class JavaEditionLoginTest {
             assertTrue(failure.error is LoginError.Local)
             assertFalse(failure.toString().contains("private"))
         }
+    }
+
+    @Test fun sisuReportsOnlyRecognizedXboxCodes() {
+        for (raw in listOf(0x87DD000EL, 0x8015DC23L, 0x8015DC0EL, 0x87DD000EL.toInt().toLong(), 0x8015DC07L, 123L)) {
+            val client = mock {
+                if (it.getURL().host == "sisu.xboxlive.com") {
+                    401 to """{"XErr":$raw,"Message":"private"}"""
+                } else 200 to success(it.getURL().host)
+            }
+            val failure = assertThrows(AccountLoginException::class.java) {
+                runBlocking { exchangeJavaSession(JAVA_BINDING + "old", { _, _ -> fail() }, {}, client) }
+            }
+            val api = failure.error as LoginError.Api
+            assertEquals(LoginStage.XBOX_SECURITY_TOKEN, api.stage)
+            assertEquals("sisu.xboxlive.com", api.response.path)
+            assertEquals(if (raw == 123L || raw == 0x8015DC07L) null else raw.toUInt().toString(), api.response.code)
+            if (raw.toUInt().toLong() == 0x87DD000EL) assertEquals("AM_E_TITLE_NOT_AUTHORIZED", api.response.detailReason)
+            if (raw == 123L || raw == 0x8015DC07L) assertNull(api.response.detailReason)
+            assertFalse(failure.toString().contains("private"))
+        }
+    }
+
+    @Test fun nestedDeviceFailureUsesResponseHostWithoutQueryOrBody() {
+        val client = mock {
+            if (it.getURL().host == "sisu.xboxlive.com") {
+                throw net.lenni0451.commons.httpclient.exceptions.HttpRequestException(
+                    HttpResponse(java.net.URL("https://device.auth.xboxlive.com/device/authenticate?private"),
+                        401, "private".toByteArray(), emptyMap()))
+            }
+            200 to success(it.getURL().host)
+        }
+        val failure = assertThrows(AccountLoginException::class.java) {
+            runBlocking { exchangeJavaSession(JAVA_BINDING + "old", { _, _ -> fail() }, {}, client) }
+        }
+        assertEquals(LoginError.Api(LoginStage.XBOX_LIVE, 401,
+            LoginApiError(path = "device.auth.xboxlive.com")), failure.error)
+        assertFalse(failure.toString().contains("private"))
+    }
+
+    @Test fun xboxHeaderSurvivesEmptyUnauthorizedResponse() {
+        val client = mock(xErr = "2148916233") {
+            if (it.getURL().host == "sisu.xboxlive.com") 401 to ""
+            else 200 to success(it.getURL().host)
+        }
+        val failure = assertThrows(AccountLoginException::class.java) {
+            runBlocking { exchangeJavaSession(JAVA_BINDING + "old", { _, _ -> fail() }, {}, client) }
+        }
+        val response = (failure.error as LoginError.Api).response
+        assertEquals("2148916233", response.code)
+        assertEquals("XO_E_ACCOUNT_CREATION_REQUIRED", response.detailReason)
     }
 }

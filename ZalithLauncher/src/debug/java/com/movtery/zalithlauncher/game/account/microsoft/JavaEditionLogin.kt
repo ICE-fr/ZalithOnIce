@@ -62,6 +62,42 @@ private val safeCodes = setOf(
     "ForbiddenOperationException", "NOT_FOUND", "FORBIDDEN", "UNAUTHORIZED"
 )
 
+// Xbox HRESULTs can arrive as signed or unsigned 32-bit values. Only
+// MinecraftAuth 5.0.2's named Xbox codes may be displayed.
+private fun XblRequestException.safeXboxCode(): Long? {
+    if (errorCode !in Int.MIN_VALUE.toLong()..0xffffffffL) return null
+    val unsigned = errorCode and 0xffffffffL
+    return when (unsigned) {
+        in 0x87DD0003L..0x87DD0010L,
+        in 0x8015DC00L..0x8015DC06L,
+        in 0x8015DC08L..0x8015DC14L,
+        in 0x8015DC16L..0x8015DC1CL,
+        in 0x8015DC20L..0x8015DC25L -> unsigned
+        else -> null
+    }
+}
+
+private fun HttpRequestException.safeFailure(outer: LoginStage): LoginError.Api {
+    // A cached holder can refresh another token before making its own request.
+    val url = response.getURL()
+    val (stage, host) = when (url.host) {
+        "login.live.com" -> {
+            val msa = if (url.path == "/oauth20_connect.srf") LoginStage.MICROSOFT_DEVICE_CODE
+                else LoginStage.MICROSOFT_TOKEN
+            msa to "login.live.com"
+        }
+        "device.auth.xboxlive.com" -> LoginStage.XBOX_LIVE to "device.auth.xboxlive.com"
+        "sisu.xboxlive.com" -> LoginStage.XBOX_SECURITY_TOKEN to "sisu.xboxlive.com"
+        "xsts.auth.xboxlive.com" -> LoginStage.XBOX_SECURITY_TOKEN to "xsts.auth.xboxlive.com"
+        "api.minecraftservices.com" -> LoginStage.MINECRAFT_LOGIN to "api.minecraftservices.com"
+        else -> outer to null
+    }
+    val xbox = (this as? XblRequestException)?.safeXboxCode()
+    val code = xbox?.toString() ?: (this as? ApiHttpRequestException)?.error?.takeIf { it in safeCodes }
+    val name = xbox?.let { XblRequestException(response, it).error }
+    return LoginError.Api(stage, response.statusCode, LoginApiError(code = code, path = host, detailReason = name))
+}
+
 internal suspend fun exchangeJavaSession(
     stored: String?,
     showCode: (String, String) -> Unit,
@@ -105,17 +141,7 @@ internal suspend fun exchangeJavaSession(
             throw AccountLoginException(LoginError.CredentialsExpired(LoginStage.MICROSOFT_TOKEN))
         }
         // Do not propagate library messages, URLs, arbitrary error codes or causes.
-        if (e is HttpRequestException) {
-            val code = when (e) {
-                is XblRequestException -> e.errorCode.takeIf {
-                    it == 2148916227L || it == 2148916229L || it in 2148916233L..2148916238L
-                }?.toString()
-                is ApiHttpRequestException -> e.error.takeIf { it in safeCodes }
-                else -> null
-            }
-            throw AccountLoginException(LoginError.Api(stage, e.response.statusCode,
-                LoginApiError(code = code, path = host)))
-        }
+        if (e is HttpRequestException) throw AccountLoginException(e.safeFailure(stage))
         throw AccountLoginException(LoginError.Local(stage, "MinecraftAuth failed at $stage ($host)."))
     }
 }
