@@ -210,12 +210,13 @@ androidComponents {
 }
 
 // GameVersionNumber reads the packaged asset through Class.getResourceAsStream.
+val versionTestDir = layout.buildDirectory.dir("generated/versionTestResources").get().asFile
 val versionTestResources = tasks.register<Sync>("prepareVersionTestResources") {
     from("src/main") { include("assets/game/versions.txt") }
-    into(layout.buildDirectory.dir("generated/versionTestResources"))
+    into(versionTestDir)
 }
-tasks.withType<Test>().configureEach {
-    classpath += files(versionTestResources)
+tasks.matching { it.name.endsWith("UnitTestJavaRes") }.configureEach {
+    dependsOn(versionTestResources)
 }
 
 android {
@@ -314,6 +315,7 @@ android {
         buildConfig = true
         prefab = true
     }
+    sourceSets.getByName("test").resources.srcDir(versionTestDir)
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
