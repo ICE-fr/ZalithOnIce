@@ -253,22 +253,10 @@ class GameLauncher(
         val maxHeapMiB = version.getRamAllocation(activity)
         // Only Minecraft launches use the smaller initial heap; installer defaults remain intact.
         val requestedInitialHeap = args.lastOrNull { it.startsWith("-Xms") }
-        val requestedProcessors = args.lastOrNull { it.startsWith("-XX:ActiveProcessorCount=") }
+        val requestedProcessors = args.lastOrNull { it.startsWith("-XX:ActiveProcessorCount") }
         val availableProcessors = java.lang.Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
-        val maxHeapBytes = maxHeapMiB.toLong() * 1024L * 1024L
-        val initialHeapBytes = requestedInitialHeap?.removePrefix("-Xms")?.let { value ->
-            val match = Regex("([0-9]+)([kKmMgG]?)").matchEntire(value)
-            val amount = match?.groupValues?.get(1)?.toLongOrNull()
-            val multiplier = when (match?.groupValues?.get(2)?.lowercase()) {
-                "k" -> 1024L
-                "m" -> 1024L * 1024L
-                "g" -> 1024L * 1024L * 1024L
-                else -> 1L
-            }
-            amount?.takeIf { it <= Long.MAX_VALUE / multiplier }?.times(multiplier)
-        }?.takeIf { it in (16L * 1024L * 1024L)..maxHeapBytes }
-        val processorOverride = requestedProcessors?.substringAfter('=')?.toIntOrNull()
-            ?.takeIf { it in 1..availableProcessors }
+        val initialHeapBytes = parseInitialHeap(requestedInitialHeap, maxHeapMiB)
+        val processorOverride = parseProcessorCount(requestedProcessors, availableProcessors)
 
         super.progressFinalUserArgs(args, maxHeapMiB)
         args.purgeArg("-Xms")
