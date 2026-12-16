@@ -108,7 +108,6 @@ fun microsoftLogin(
             task.updateProgress(-1f)
             task.updateMessage(androidText(R.string.account_microsoft_fetch_device_code))
             val deviceCode = fetchDeviceCodeResponse(coroutineContext)
-            Logger.debug(TAG, "Device code received, verification url: ${deviceCode.verificationUrl}, expires in ${deviceCode.expiresIn}s")
             withContext(Dispatchers.Main) {
                 copyText(COPY_LABEL_DEVICE_CODE, deviceCode.userCode, context, false)
             }
@@ -153,14 +152,14 @@ fun microsoftLogin(
             )
             task.updateMessage(androidText(R.string.account_logging_in_saving))
             account.downloadYggdrasil()
-            AccountsManager.saveAccount(account)
+            AccountsManager.suspendSaveAccount(account)
             AccountsManager.markSessionValidated(account)
             Logger.info(TAG, "Microsoft account login successful: ${account.username}")
             onSuccess()
         },
         onError = { th ->
             if (th !is CancellationException) {
-                Logger.error(TAG, "Microsoft account login failed", th)
+                Logger.error(TAG, "Microsoft account login failed: ${th::class.simpleName}")
                 submitError(
                     ErrorViewModel.ThrowableMessage(
                         title = androidText(R.string.account_logging_in_failed),
@@ -245,13 +244,18 @@ suspend fun Account.refreshMicrosoft(task: Task) {
         updateProgress = task::updateProgress,
         updateMessage = task::updateMessage,
     )
+    if (profileId != newAcc.profileId) {
+        throw AccountLoginException(LoginError.CredentialsExpired(LoginStage.MICROSOFT_TOKEN))
+    }
     apply {
+        this.expiresAt = newAcc.expiresAt
         this.accessToken = newAcc.accessToken
         this.clientToken = newAcc.clientToken
         this.profileId = newAcc.profileId
         this.username = newAcc.username
         this.refreshToken = newAcc.refreshToken
         this.xUid = newAcc.xUid
+        this.skinModelType = newAcc.skinModelType
     }
 }
 

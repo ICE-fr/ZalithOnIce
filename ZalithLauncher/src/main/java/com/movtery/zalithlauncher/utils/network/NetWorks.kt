@@ -129,7 +129,7 @@ suspend fun <T> withRetry(
             throw e
         } catch (e: Exception) {
             // 部分异常（如 UnresolvedAddressException）message 为 null，需要输出异常类型以便诊断
-            Logger.debug(TAG, "$logTag: Attempt ${retryCount + 1} failed: ${e::class.simpleName}: ${e.message}")
+            Logger.debug(TAG, "$logTag: Attempt ${retryCount + 1} failed: ${e::class.simpleName}")
             lastError = e
             if (canRetry(e)) {
                 delay(currentDelay.milliseconds)

@@ -35,10 +35,10 @@ val defaultCurseForgeApiKey = project.findProperty("curseforge_api_key") as? Str
 val projectArch: String = System.getProperty("arch", "all")
 
 fun getKeyFromLocal(envKey: String, fileName: String? = null, default: String? = null): String {
-    val key = System.getenv(envKey)
+    val key = System.getenv(envKey)?.takeIf { it.isNotBlank() }
     return key ?: fileName?.let {
         val file = File(rootDir, fileName)
-        if (file.canRead() && file.isFile) file.readText() else null
+        if (file.canRead() && file.isFile) file.readText().takeIf { it.isNotBlank() } else null
     } ?: default ?: run {
         logger.warn("BUILD: $envKey not set; related features may throw exceptions.")
         ""
@@ -243,6 +243,7 @@ android {
     }
 
     defaultConfig {
+        buildConfigField("boolean", "USE_MINECRAFT_AUTH", providers.gradleProperty("useMinecraftAuth").orElse("true").get().toBooleanStrict().toString())
         applicationId = zalithPackageName
         applicationIdSuffix = ".v2"
         minSdk = 26
@@ -411,7 +412,7 @@ kotlin {
 }
 
 buildKeys {
-    string("OAUTH_CLIENT_ID", getKeyFromLocal("OAUTH_CLIENT_ID", ".oauth_client_id.txt", defaultOAuthClientID), true)
+    string("OAUTH_CLIENT_ID", getKeyFromLocal("OAUTH_CLIENT_ID", ".oauth_client_id.txt", defaultOAuthClientID).trim(), true)
     string("LAUNCHER_NAME", launcherAPPName, true)
     string("LAUNCHER_IDENTIFIER", launcherName, true)
     string("LAUNCHER_SHORT_NAME", launcherShortName, true)
@@ -421,6 +422,7 @@ buildKeys {
 }
 
 dependencies {
+    implementation("net.raphimc:MinecraftAuth:5.0.2")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.lifecycle.runtime.ktx)

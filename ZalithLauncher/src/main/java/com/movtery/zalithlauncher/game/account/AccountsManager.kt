@@ -95,7 +95,7 @@ object AccountsManager {
     }
 
     private suspend fun suspendReloadAccounts() {
-        val loadedAccounts = accountDao.getAllAccounts()
+        val loadedAccounts = accountDao.getAllAccounts().map { it.fromDatabase() }
         _accounts.clear()
         _accounts.addAll(loadedAccounts)
 
@@ -249,13 +249,14 @@ object AccountsManager {
      */
     suspend fun suspendSaveAccount(account: Account) {
         runCatching {
-            accountDao.saveAccount(account)
+            accountDao.saveAccount(account.forDatabase())
             Logger.info(TAG, "Saved account: ${account.username}")
             //同时设置当前账号
             setCurrentAccountInternal(account)
         }.onFailure { e ->
             if (e is CancellationException) throw e
-            Logger.error(TAG, "Failed to save account: ${account.username}", e)
+            if (account.accountType == AccountType.MICROSOFT.tag) throw e
+            Logger.error(TAG, "Failed to save account", e)
         }
         suspendReloadAccounts()
     }

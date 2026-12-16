@@ -31,6 +31,8 @@ jobs:
   build:
     if: github.event_name != 'pull_request' && (inputs.variant == 'Debug' || inputs.variant == 'Release')
     runs-on: ubuntu-latest
+    env:
+      OAUTH_CLIENT_ID: ${{ vars.OAUTH_CLIENT_ID }}
     strategy:
       matrix:
         arch: ${{ fromJSON(inputs.variant == 'Release' && '["all","arm","arm64","x86","x86_64"]' || '["arm64"]') }}

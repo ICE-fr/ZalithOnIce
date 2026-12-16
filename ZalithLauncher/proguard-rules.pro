@@ -59,3 +59,5 @@
 
 # SoraEditor language-textmate
 -keep class org.jcodings.** { *; }
+# MinecraftAuth / Lenni0451 Commons use this compile-time marker only.
+-dontwarn lombok.Generated

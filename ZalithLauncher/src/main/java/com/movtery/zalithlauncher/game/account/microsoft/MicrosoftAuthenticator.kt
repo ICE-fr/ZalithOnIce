@@ -18,6 +18,7 @@
 
 package com.movtery.zalithlauncher.game.account.microsoft
 
+import com.movtery.zalithlauncher.BuildConfig
 import com.movtery.zalithlauncher.BuildKeys
 import com.movtery.zalithlauncher.game.account.Account
 import com.movtery.zalithlauncher.game.account.AccountLoginException
@@ -57,7 +58,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -68,8 +68,7 @@ import io.ktor.client.request.forms.submitForm as submitFormRequest
 
 private const val TAG = "MicrosoftAuth"
 
-private val SCOPES = listOf("XboxLive.signin", "offline_access", "openid", "profile", "email")
-private const val TENANT = "/consumers"
+private fun oauth() = ConsumerOAuth(BuildKeys.OAUTH_CLIENT_ID, BuildConfig.USE_MINECRAFT_AUTH)
 
 /**
  * 轮询令牌时允许的最大连续网络失败次数
@@ -78,7 +77,6 @@ private const val TENANT = "/consumers"
 private const val MAX_CONSECUTIVE_POLL_FAILURES = 5
 
 const val MICROSOFT_AUTH_URL = "https://login.microsoftonline.com"
-const val LIVE_AUTH_URL = "https://login.live.com"
 const val XBL_AUTH_URL = "https://user.auth.xboxlive.com"
 const val XSTS_AUTH_URL = "https://xsts.auth.xboxlive.com"
 const val MINECRAFT_SERVICES_URL = "https://api.minecraftservices.com"
@@ -88,16 +86,10 @@ const val MINECRAFT_SERVICES_URL = "https://api.minecraftservices.com"
  * 设备代码用于在单独的设备或浏览器上授权用户
  */
 suspend fun fetchDeviceCodeResponse(context: CoroutineContext): DeviceCodeResponse = coroutineScope {
+    val client = oauth()
     try {
         withRetry {
-            submitForm(
-                url = "$MICROSOFT_AUTH_URL$TENANT/oauth2/v2.0/devicecode",
-                parameters = Parameters.build {
-                    append("client_id", BuildKeys.OAUTH_CLIENT_ID)
-                    append("scope", SCOPES.joinToString(" "))
-                },
-                context = context
-            )
+            client.device { url, parameters -> submitForm<DeviceCodeResponse>(url, parameters, context) }
         }
     } catch (e: ResponseException) {
         throw e.toAccountLoginException(LoginStage.MICROSOFT_DEVICE_CODE)
@@ -111,10 +103,10 @@ suspend fun fetchDeviceCodeResponse(context: CoroutineContext): DeviceCodeRespon
 suspend fun getTokenResponse(
     codeResponse: DeviceCodeResponse,
     context: CoroutineContext,
-    tokenUrl: String = "$MICROSOFT_AUTH_URL$TENANT/oauth2/v2.0/token",
     checkCancelled: suspend (time: Int) -> Boolean
 ): TokenResponse = coroutineScope {
-    var pollingInterval = codeResponse.interval * 1000L
+    val client = oauth()
+    var pollingInterval = codeResponse.interval.coerceAtLeast(1) * 1000L
     val expireTime = System.currentTimeMillis() + codeResponse.expiresIn * 1000L
 
     var cancelled = 0
@@ -129,17 +121,18 @@ suspend fun getTokenResponse(
     Logger.debug(TAG, "Polling for token, interval = ${pollingInterval}ms, expires in ${codeResponse.expiresIn}s")
 
     while (System.currentTimeMillis() < expireTime) {
+        delay(pollingInterval.milliseconds)
         context.ensureActive()
+        if (System.currentTimeMillis() >= expireTime) break
 
         try {
             val (httpResponse, responseBody) = withContext(context) {
                 val response = GLOBAL_CLIENT.submitFormRequest(
-                    url = tokenUrl,
+                    url = client.tokenUrl,
                     formParameters = Parameters.build {
                         append("grant_type", "urn:ietf:params:oauth:grant-type:device_code")
                         append("device_code", codeResponse.deviceCode)
-                        append("client_id", BuildKeys.OAUTH_CLIENT_ID)
-                        append("tenant", TENANT)
+                        append("client_id", client.id)
                     }
                 ) {
                     contentType(ContentType.Application.FormUrlEncoded)
@@ -150,22 +143,15 @@ suspend fun getTokenResponse(
             val response = GLOBAL_JSON.decodeFromString<JsonObject>(responseBody)
             consecutiveFailures = 0
 
-            when (val error = response["error"].text()) {
+            when (response["error"].text()) {
                 "authorization_pending" -> Unit
                 "slow_down" -> {
-                    pollingInterval += 1000L
+                    pollingInterval += 5000L
                     Logger.debug(TAG, "Slowing down polling to ${pollingInterval}ms")
                 }
                 else -> {
-                    if (response["token_type"]?.jsonPrimitive?.content == "Bearer") {
-                        Logger.debug(TAG, "Access token successfully retrieved")
-                        return@coroutineScope TokenResponse(
-                            accessToken = response["access_token"].text(),
-                            refreshToken = response["refresh_token"].text(),
-                            expiresIn = response["expires_in"]?.jsonPrimitive?.int ?: 0
-                        )
-                    }
                     when (httpResponse.status.value) {
+                        in 200..299 -> return@coroutineScope client.deviceGrant(response)
                         in 400..499 -> {
                             val exception = AccountLoginException(
                                 LoginError.Api(
@@ -174,12 +160,10 @@ suspend fun getTokenResponse(
                                     response = parseLoginApiError(responseBody)
                                 )
                             )
-                            Logger.error(TAG, "Token endpoint rejected the polling request: error = $error", exception)
                             throw exception
                         }
-                        !in 200..299 -> throw ServerResponseException(httpResponse, responseBody)
+                        else -> throw ServerResponseException(httpResponse, "")
                     }
-                    Logger.warning(TAG, "Token endpoint responded without a Bearer token, continuing to poll")
                 }
             }
         } catch (e: AccountLoginException) {
@@ -196,13 +180,13 @@ suspend fun getTokenResponse(
             if (consecutiveFailures >= MAX_CONSECUTIVE_POLL_FAILURES ||
                 System.currentTimeMillis() + pollingInterval >= expireTime
             ) {
-                Logger.error(TAG, "Polling failed $consecutiveFailures time(s) in a row, giving up", e)
+                Logger.error(TAG, "Polling failed $consecutiveFailures time(s) in a row, giving up")
                 if (e is ResponseException) {
                     throw e.toAccountLoginException(LoginStage.MICROSOFT_TOKEN)
                 }
                 throw e
             }
-            Logger.warning(TAG, "Polling failed, will retry in ${pollingInterval}ms: ${e::class.simpleName}: ${e.message}")
+            Logger.warning(TAG, "Polling failed, will retry in ${pollingInterval}ms: ${e::class.simpleName}")
         }
 
         if (checkIsReallyCancelled()) {
@@ -210,9 +194,6 @@ suspend fun getTokenResponse(
             throw CancellationException("Authentication cancelled")
         }
 
-        delay(pollingInterval.milliseconds).also {
-            context.ensureActive()
-        }
     }
     Logger.warning(TAG, "Device code expired before the user completed authorization")
     throw HttpRequestTimeoutException("Authentication timed out!", expireTime)
@@ -280,18 +261,7 @@ private suspend fun refreshAccessToken(
 
     return withRetry {
         try {
-            val response = submitForm<JsonObject>(
-                url = "$LIVE_AUTH_URL/oauth20_token.srf",
-                parameters = Parameters.build {
-                    append("client_id", BuildKeys.OAUTH_CLIENT_ID)
-                    append("refresh_token", refreshToken)
-                    append("grant_type", "refresh_token")
-                },
-            )
-            Pair(
-                response["access_token"].text(),
-                response["refresh_token"]?.jsonPrimitive?.content ?: refreshToken
-            )
+            oauth().refresh(refreshToken) { url, parameters -> submitForm(url, parameters) }
         } catch (e: ResponseException) {
             val apiError = e.toAccountLoginException(LoginStage.MICROSOFT_TOKEN).error as LoginError.Api
             if (apiError.response.code == "invalid_grant") {
@@ -382,7 +352,7 @@ private suspend fun authenticateXSTS(
             val apiError = exception.error as LoginError.Api
             Logger.error(
                 TAG,
-                "XSTS authentication failed: status = ${apiError.httpStatus}, XErr = ${apiError.response.code}, message = ${apiError.response.message}"
+                "XSTS authentication failed: status = ${apiError.httpStatus}"
             )
             throw exception
         }
@@ -414,9 +384,7 @@ private suspend fun verifyGameOwnership(accessToken: String, update: (AsyncStatu
             val response = GLOBAL_CLIENT.get("$MINECRAFT_SERVICES_URL/entitlements/mcstore") {
                 header(HttpHeaders.Authorization, "Bearer $accessToken")
             }
-            if (response.safeBodyAsJson<JsonObject>()["items"]?.jsonArray?.isEmpty() != false) {
-                throw AccountLoginException(LoginError.GameNotOwned())
-            }
+            requireMinecraftOwnership(response.safeBodyAsJson<JsonObject>())
         }
     } catch (e: ResponseException) {
         throw e.toAccountLoginException(LoginStage.MINECRAFT_ENTITLEMENTS)
@@ -438,12 +406,12 @@ private suspend fun createAccount(
 
     val profileId = profile.id
     //避免同一个账号反复添加
-    val account = AccountsManager.loadFromProfileID(profileId, AccountType.MICROSOFT.tag) ?: Account()
+    val account = AccountsManager.loadFromProfileID(profileId, AccountType.MICROSOFT.tag)?.copy() ?: Account()
 
     return account.apply {
         this.username = profile.name
         this.accessToken = authResponse.accessToken
-        this.expiresAt = System.currentTimeMillis() + authResponse.expiresIn * 1000
+        this.expiresAt = System.currentTimeMillis() + authResponse.expiresIn * 1000L
         this.accountType = AccountType.MICROSOFT.tag
         this.clientToken = BuildKeys.LAUNCHER_NAME.toUuidStr().replace("-", "")
         this.profileId = profileId
