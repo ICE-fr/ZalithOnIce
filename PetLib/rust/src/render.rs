@@ -1269,7 +1269,11 @@ impl Frame {
                     downsample_exact2(src, src_width, out, w, y0)
                 });
             } else {
-                if self.resample.as_ref().map(|r| r.source) != Some((self.width, self.height)) {
+                if !self.resample.as_ref().is_some_and(|r| {
+                    r.source == (self.width, self.height)
+                        && r.columns.len() == w
+                        && r.rows.len() == h
+                }) {
                     self.resample = Some(Resample {
                         source: (self.width, self.height),
                         columns: box_filter(self.width, w),
@@ -1468,6 +1472,23 @@ mod tests {
                 covered.iter().all(|&c| c == 256),
                 "{src}->{dst}: {covered:?}"
             );
+        }
+    }
+
+    #[test]
+    fn weighted_filter_follows_destination_resize() {
+        let mut frame = Frame::new(9, 7);
+        for (i, byte) in frame.pixels.iter_mut().enumerate() {
+            *byte = i as u8;
+        }
+        for (w, h) in [(3, 2), (5, 2), (5, 4), (2, 3)] {
+            let mut fresh = Frame::new(9, 7);
+            fresh.pixels.copy_from_slice(&frame.pixels);
+            let mut expected = vec![0; w * h * 4];
+            let mut actual = vec![0; w * h * 4];
+            fresh.present_into(&mut expected, w, h);
+            frame.present_into(&mut actual, w, h);
+            assert_eq!(actual, expected, "{w}x{h}");
         }
     }
 
