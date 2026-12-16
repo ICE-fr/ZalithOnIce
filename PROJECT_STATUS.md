@@ -360,3 +360,5 @@ User tested the debug MinecraftAuth provider on Android and received `MinecraftA
 ### Hosted regression follow-up
 - Hosted runs 49755471140 (02d8b472) and 49756132274 (d8b38c1b) built ARM64 but both check annotations identified ContentManagerTest.deleteRemovesItemLocallyWithoutTouchingLoadingState as the sole failure. Prior local evidence at line 296 showed filteredItems still contained the deleted item. Its combine flow runs asynchronously.
 - Dedicated ice293/content-flow-test commit b0df8bb4b16b5a88033d7458d130db38c8e3d0fa waits with the existing bounded awaitFilteredNames helper before asserting. All assertions retained. No production change. Wrapper testDebugUnitTest filters *ContentManagerTest and *JavaEditionLoginTest passed 33/33. Serial offline ARM64 assembly and full testDebugUnitTest passed 425/425 in 3m18s. APK hash unchanged.
+
+- Hosted ARM64 reruns passed for f4bf369ca3ef2f592f27da37f594e6f5707a9442 on ice293/integration (49758457805) and ice293/auth-return (49758457828). Remote hashes verified, main unchanged. Device retest needed to establish live service outcome.
