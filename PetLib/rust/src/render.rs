@@ -933,6 +933,8 @@ fn merge_bounds(a: [i32; 4], b: [i32; 4]) -> [i32; 4] {
 #[cfg(test)]
 static TEST_THREADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+const MAX_RASTER_THREADS: usize = 8;
+
 /// 光栅线程数：小帧不值得分片开销；条带轮转下最慢的核心决定整帧
 /// 尾延迟，大小核异构设备只用大核，避免小核拖尾。
 fn raster_threads(width: usize, height: usize) -> usize {
@@ -949,7 +951,7 @@ fn raster_threads(width: usize, height: usize) -> usize {
     static BIG_CORES: OnceLock<Option<usize>> = OnceLock::new();
     let available = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
-        .min(8);
+        .min(MAX_RASTER_THREADS);
     match *BIG_CORES.get_or_init(detect_big_cores) {
         Some(big) if big >= 2 => big.min(available),
         _ => available,
@@ -1269,7 +1271,11 @@ impl Frame {
                     downsample_exact2(src, src_width, out, w, y0)
                 });
             } else {
-                if self.resample.as_ref().map(|r| r.source) != Some((self.width, self.height)) {
+                if !self.resample.as_ref().is_some_and(|r| {
+                    r.source == (self.width, self.height)
+                        && r.columns.len() == w
+                        && r.rows.len() == h
+                }) {
                     self.resample = Some(Resample {
                         source: (self.width, self.height),
                         columns: box_filter(self.width, w),
@@ -1312,37 +1318,39 @@ fn parallel_downsample(
     threads: usize,
     draw: impl Fn(&mut [u8], usize) + Sync,
 ) {
-    if threads <= 1 {
+    if threads <= 1 || h <= 1 {
         draw(out, 0);
         return;
     }
+    // Keep the two descriptor arrays on the stack. Only active bands are submitted.
+    let threads = threads.min(MAX_RASTER_THREADS);
     let rows_per_band = h.div_ceil(threads);
-    let mut present_jobs: Vec<PresentJob> = Vec::with_capacity(threads);
-    let mut start = 0;
-    while start < h {
-        let rows = (start + rows_per_band).min(h) - start;
-        present_jobs.push(PresentJob {
-            draw: &draw,
-            out: out.as_mut_ptr(),
-            w,
-            y0: start,
-            rows,
-        });
-        start += rows;
+    let mut bands = [PresentJob {
+        draw: &draw,
+        out: out.as_mut_ptr(),
+        w,
+        y0: 0,
+        rows: 0,
+    }; MAX_RASTER_THREADS];
+    let mut jobs = [pool::Job {
+        run: run_present_job,
+        arg: std::ptr::null_mut(),
+    }; MAX_RASTER_THREADS];
+    let mut count = 0;
+    for start in (0..h).step_by(rows_per_band) {
+        let band = &mut bands[count];
+        band.y0 = start;
+        band.rows = rows_per_band.min(h - start);
+        jobs[count].arg = (band as *mut PresentJob).cast();
+        count += 1;
     }
-    let jobs: Vec<pool::Job> = present_jobs
-        .iter_mut()
-        .map(|job| pool::Job {
-            run: run_present_job,
-            arg: (job as *mut PresentJob).cast(),
-        })
-        .collect();
-    pool::run_jobs(&jobs, threads - 1);
+    pool::run_jobs(&jobs[..count], threads - 1);
 }
 
 /// 并行降采样任务。
 /// SAFETY: `draw` 指向提交方栈上的闭包，行区间互不重叠，
 /// 全部引用由 `pool::run_jobs` 的完成等待约束在运行期内。
+#[derive(Clone, Copy)]
 struct PresentJob<'a> {
     draw: &'a (dyn Fn(&mut [u8], usize) + Sync),
     out: *mut u8,
@@ -1468,6 +1476,40 @@ mod tests {
                 covered.iter().all(|&c| c == 256),
                 "{src}->{dst}: {covered:?}"
             );
+        }
+    }
+
+    #[test]
+    fn downsample_bands_cover_every_row_once() {
+        for height in [1, 2, 7, 17, 33] {
+            for threads in [1, 2, 4, 8] {
+                let mut out = vec![0u8; height * 4];
+                parallel_downsample(&mut out, 1, height, threads, |bytes, first| {
+                    for (index, row) in bytes.chunks_exact_mut(4).enumerate() {
+                        row.fill((first + index + 1) as u8);
+                    }
+                });
+                for (index, row) in out.chunks_exact(4).enumerate() {
+                    assert_eq!(row, &[(index + 1) as u8; 4]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn weighted_filter_follows_destination_resize() {
+        let mut frame = Frame::new(9, 7);
+        for (i, byte) in frame.pixels.iter_mut().enumerate() {
+            *byte = i as u8;
+        }
+        for (w, h) in [(3, 2), (5, 2), (5, 4), (2, 3)] {
+            let mut fresh = Frame::new(9, 7);
+            fresh.pixels.copy_from_slice(&frame.pixels);
+            let mut expected = vec![0; w * h * 4];
+            let mut actual = vec![0; w * h * 4];
+            fresh.present_into(&mut expected, w, h);
+            frame.present_into(&mut actual, w, h);
+            assert_eq!(actual, expected, "{w}x{h}");
         }
     }
 
