@@ -250,7 +250,39 @@ class GameLauncher(
     }
 
     override fun progressFinalUserArgs(args: MutableList<String>, ramAllocation: Int) {
-        super.progressFinalUserArgs(args, version.getRamAllocation(activity))
+        val maxHeapMiB = version.getRamAllocation(activity)
+        // Only Minecraft launches use the smaller initial heap; installer defaults remain intact.
+        val requestedInitialHeap = args.lastOrNull { it.startsWith("-Xms") }
+        val requestedProcessors = args.lastOrNull { it.startsWith("-XX:ActiveProcessorCount=") }
+        val availableProcessors = java.lang.Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        val maxHeapBytes = maxHeapMiB.toLong() * 1024L * 1024L
+        val initialHeapBytes = requestedInitialHeap?.removePrefix("-Xms")?.let { value ->
+            val match = Regex("([0-9]+)([kKmMgG]?)").matchEntire(value)
+            val amount = match?.groupValues?.get(1)?.toLongOrNull()
+            val multiplier = when (match?.groupValues?.get(2)?.lowercase()) {
+                "k" -> 1024L
+                "m" -> 1024L * 1024L
+                "g" -> 1024L * 1024L * 1024L
+                else -> 1L
+            }
+            amount?.takeIf { it <= Long.MAX_VALUE / multiplier }?.times(multiplier)
+        }?.takeIf { it in (16L * 1024L * 1024L)..maxHeapBytes }
+        val processorOverride = requestedProcessors?.substringAfter('=')?.toIntOrNull()
+            ?.takeIf { it in 1..availableProcessors }
+
+        super.progressFinalUserArgs(args, maxHeapMiB)
+        args.purgeArg("-Xms")
+        args.add(initialHeapBytes?.let { "-Xms$it" } ?: "-Xms${minOf(1024, maxHeapMiB)}M")
+        if (processorOverride != null) {
+            args.purgeArg("-XX:ActiveProcessorCount")
+            args.add("-XX:ActiveProcessorCount=$processorOverride")
+        }
+        if (requestedInitialHeap != null && initialHeapBytes == null) {
+            Logger.info(TAG, "Invalid initial heap override; using the default initial heap.")
+        }
+        if (requestedProcessors != null && processorOverride == null) {
+            Logger.info(TAG, "Invalid processor count override; using the detected count.")
+        }
         if (Renderers.isCurrentRendererValid()) {
             args.add("-Dorg.lwjgl.opengl.libname=${getGameRendererLibrary(version, configuredRenderer)}")
         }
