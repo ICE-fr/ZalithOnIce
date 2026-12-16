@@ -378,3 +378,7 @@ User retested diagnostic APK: failed step Requesting an Xbox Security Token (XST
 
 ### SISU diagnostic retest
 User reports same XSTS HTTP 401 at sisu.xboxlive.com; no XErr visible in dialog. No root cause established. Confirm exact installed build, test fresh login with same account in stock Zalith and verify Xbox profile/terms and automatic time. If stock succeeds, isolate experimental provider request differences and report a sanitized reproduction upstream to MinecraftAuth maintainers for supported configuration guidance. No speculative rebuild or identity spoofing. Preserve existing tests, ₹0 budget.
+
+
+### Stock comparison confirmed
+User confirms fresh Microsoft login works in stock Zalith, while ZalithOnIce fails SISU/XSTS HTTP 401. Prioritize comparing upstream 2.9.3 authentication flow against MinecraftAuth 5.0.2 adapter, including token audience, supported application configuration, device type and signing. Restore upstream flow where appropriate with authorized application configuration; isolate actual differences and test. Do not reuse unapproved application identities or bypass service checks. Report exact blocker if approval is required. ₹0, concise, main untouched.
