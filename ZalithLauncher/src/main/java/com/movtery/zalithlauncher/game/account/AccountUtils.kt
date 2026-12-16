@@ -30,6 +30,7 @@ import com.movtery.zalithlauncher.game.account.auth_server.AuthServerHelper
 import com.movtery.zalithlauncher.game.account.auth_server.data.AuthServer
 import com.movtery.zalithlauncher.game.account.auth_server.getAuthServeInfo
 import com.movtery.zalithlauncher.game.account.microsoft.AsyncStatus
+import com.movtery.zalithlauncher.game.account.microsoft.javaEditionLogin
 import com.movtery.zalithlauncher.game.account.microsoft.AuthType
 import com.movtery.zalithlauncher.game.account.microsoft.fetchDeviceCodeResponse
 import com.movtery.zalithlauncher.game.account.microsoft.getTokenResponse
@@ -44,6 +45,7 @@ import com.movtery.zalithlauncher.utils.logging.Logger
 import com.movtery.zalithlauncher.viewmodel.ErrorViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -91,6 +93,7 @@ fun isMicrosoftLogging() = TaskSystem.containsTask(MICROSOFT_LOGGING_TASK)
 fun microsoftLogin(
     context: Context,
     useSystemBrowser: Boolean,
+    experimentalJava: Boolean = false,
     toWeb: (url: String) -> Unit,
     toSystemBrowser: (url: String) -> Unit,
     backToMain: () -> Unit,
@@ -107,49 +110,58 @@ fun microsoftLogin(
             Logger.info(TAG, "Starting Microsoft account login")
             task.updateProgress(-1f)
             task.updateMessage(androidText(R.string.account_microsoft_fetch_device_code))
-            val deviceCode = fetchDeviceCodeResponse(coroutineContext)
-            withContext(Dispatchers.Main) {
-                copyText(COPY_LABEL_DEVICE_CODE, deviceCode.userCode, context, false)
+            fun presentCode(code: String, url: String) {
+                copyText(COPY_LABEL_DEVICE_CODE, code, context, showToast = false, sensitive = true)
+                task.updateMessage(androidText(R.string.account_microsoft_get_token, code))
+                showToast(androidText(R.string.account_microsoft_coped_device_code, code), Toast.LENGTH_SHORT)
+                if (experimentalJava || useSystemBrowser) toSystemBrowser(url) else toWeb(url)
             }
-            showToast(
-                androidText(R.string.account_microsoft_coped_device_code, deviceCode.userCode),
-                Toast.LENGTH_SHORT
-            )
-            if (useSystemBrowser) {
-                toSystemBrowser(deviceCode.verificationUrl)
+            val account = if (experimentalJava) {
+                val loginContext = coroutineContext
+                javaEditionLogin(null, { code, url ->
+                    loginContext.ensureActive()
+                    runBlocking(Dispatchers.Main) {
+                        loginContext.ensureActive()
+                        presentCode(code, url)
+                    }
+                }) {
+                    task.updateMessage(androidText(R.string.account_microsoft_authenticate_minecraft))
+                }
             } else {
-                toWeb(deviceCode.verificationUrl)
-            }
-            task.updateProgress(-1f)
-            task.updateMessage(androidText(R.string.account_microsoft_get_token, deviceCode.userCode))
-            val tokenResponse = getTokenResponse(deviceCode, coroutineContext) { time ->
-                if (useSystemBrowser) {
-                    //验证在系统浏览器中进行
-                    false
-                } else {
-                    (!checkIfInWebScreen()).also { exit ->
-                        if (exit && time > 0) {
-                            //如果已退出网页，则视为用户想要退出登录
-                            //弹出提示
-                            Logger.debug(TAG, "User left the web page during device code polling")
-                            showToast(
-                                androidText(R.string.account_microsoft_exit_by_user),
-                                Toast.LENGTH_LONG
-                            )
+                val deviceCode = fetchDeviceCodeResponse(coroutineContext)
+                withContext(Dispatchers.Main) {
+                    presentCode(deviceCode.userCode, deviceCode.verificationUrl)
+                }
+                val tokenResponse = getTokenResponse(deviceCode, coroutineContext) { time ->
+                    if (useSystemBrowser) {
+                        //验证在系统浏览器中进行
+                        false
+                    } else {
+                        (!checkIfInWebScreen()).also { exit ->
+                            if (exit && time > 0) {
+                                //如果已退出网页，则视为用户想要退出登录
+                                //弹出提示
+                                Logger.debug(TAG, "User left the web page during device code polling")
+                                showToast(
+                                    androidText(R.string.account_microsoft_exit_by_user),
+                                    Toast.LENGTH_LONG
+                                )
+                            }
                         }
                     }
                 }
+                if (!useSystemBrowser) {
+                    backToMain()
+                }
+                microsoftAuth(
+                    AuthType.Access,
+                    tokenResponse.refreshToken,
+                    tokenResponse.accessToken,
+                    updateProgress = task::updateProgress,
+                    updateMessage = task::updateMessage,
+                )
             }
-            if (!useSystemBrowser) {
-                backToMain()
-            }
-            val account = microsoftAuth(
-                AuthType.Access,
-                tokenResponse.refreshToken,
-                tokenResponse.accessToken,
-                updateProgress = task::updateProgress,
-                updateMessage = task::updateMessage,
-            )
+            coroutineContext.ensureActive()
             task.updateMessage(androidText(R.string.account_logging_in_saving))
             account.downloadYggdrasil()
             AccountsManager.suspendSaveAccount(account)

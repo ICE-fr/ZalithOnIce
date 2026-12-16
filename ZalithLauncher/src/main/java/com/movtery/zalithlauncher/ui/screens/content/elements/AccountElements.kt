@@ -697,7 +697,7 @@ fun MicrosoftLoginTipDialog(
 @Composable
 fun MicrosoftLoginMethodDialog(
     onDismissRequest: () -> Unit,
-    onSystemBrowser: () -> Unit,
+    onSystemBrowser: (experimentalJava: Boolean) -> Unit,
     onInternalBrowser: () -> Unit
 ) {
     AppDialog(
@@ -720,7 +720,7 @@ fun MicrosoftLoginMethodDialog(
                 shadowElevation = 6.dp
             ) {
                 Column(
-                    modifier = Modifier.padding(all = 16.dp)
+                    modifier = Modifier.verticalScroll(rememberScrollState()).padding(all = 16.dp)
                 ) {
                     Text(
                         text = stringResource(R.string.account_supporting_microsoft_tip_title),
@@ -738,10 +738,21 @@ fun MicrosoftLoginMethodDialog(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
+                        if (com.movtery.zalithlauncher.BuildConfig.DEBUG) {
+                            Text("Experimental provider · MinecraftAuth uses the official Minecraft application details. This community build is unofficial.")
+                            PositionButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                position = ButtonPosition.Top,
+                                onClick = { onSystemBrowser(true) }
+                            ) {
+                                Text("MinecraftAuth Java Edition · System browser")
+                            }
+                            Text("Project Microsoft client")
+                        }
                         PositionButton(
                             modifier = Modifier.fillMaxWidth(),
                             position = ButtonPosition.Top,
-                            onClick = onSystemBrowser
+                            onClick = { onSystemBrowser(false) }
                         ) {
                             MarqueeText(text = stringResource(R.string.account_microsoft_login_method_system_browser))
                         }

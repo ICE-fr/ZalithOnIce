@@ -116,6 +116,7 @@ sealed interface AccountManageIntent {
     /** 执行微软登录流程 */
     data class PerformMicrosoftLogin(
         val useSystemBrowser: Boolean,
+        val experimentalJava: Boolean = false,
         val toWeb: (url: String) -> Unit,
         val toSystemBrowser: (url: String) -> Unit,
         val backToMain: () -> Unit,
@@ -444,6 +445,7 @@ class AccountManageViewModel @AssistedInject constructor(
         microsoftLogin(
             context,
             useSystemBrowser = intent.useSystemBrowser,
+            experimentalJava = intent.experimentalJava,
             toWeb = intent.toWeb,
             toSystemBrowser = intent.toSystemBrowser,
             backToMain = intent.backToMain,

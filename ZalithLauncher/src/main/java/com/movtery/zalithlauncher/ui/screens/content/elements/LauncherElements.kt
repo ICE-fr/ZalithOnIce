@@ -325,11 +325,12 @@ fun LaunchGameOperation(
             if (operation.account.isMicrosoftAccount()) {
                 var selectLoginMethod by remember { mutableStateOf(false) }
 
-                val startReloginLogin: (useSystemBrowser: Boolean) -> Unit = { useSystemBrowser ->
+                val startReloginLogin: (Boolean, Boolean) -> Unit = { useSystemBrowser, experimental ->
                     launchGameViewModel.updateOperation(LaunchGameOperation.None)
                     microsoftLogin(
                         context = activity,
                         useSystemBrowser = useSystemBrowser,
+                        experimentalJava = experimental,
                         toWeb = navigateToWeb,
                         toSystemBrowser = { url ->
                             eventViewModel.sendEvent(EventViewModel.Event.OpenLink(url))
@@ -357,10 +358,10 @@ fun LaunchGameOperation(
                             selectLoginMethod = false
                         },
                         onSystemBrowser = {
-                            startReloginLogin(true)
+                            startReloginLogin(true, it)
                         },
                         onInternalBrowser = {
-                            startReloginLogin(false)
+                            startReloginLogin(false, false)
                         }
                     )
                 } else {

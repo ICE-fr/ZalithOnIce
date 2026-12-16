@@ -404,10 +404,11 @@ private fun MicrosoftLoginOperation(
                         )
                     )
                 },
-                onSystemBrowser = {
+                onSystemBrowser = { experimental ->
                     actions.onIntent(
                         AccountManageIntent.PerformMicrosoftLogin(
                             useSystemBrowser = true,
+                            experimentalJava = experimental,
                             toWeb = actions.navigateToWeb,
                             toSystemBrowser = actions.openLink,
                             backToMain = actions.backToMainScreen,

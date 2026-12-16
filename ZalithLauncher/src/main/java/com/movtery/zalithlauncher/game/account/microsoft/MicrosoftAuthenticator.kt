@@ -215,6 +215,9 @@ suspend fun microsoftAuthAsync(
     accessToken: String = "NULL",
     statusUpdate: (AsyncStatus) -> Unit,
 ): Account = coroutineScope {
+    if (authType == AuthType.Refresh && refreshToken.startsWith("ma-java:")) {
+        return@coroutineScope javaEditionLogin(refreshToken, { _, _ -> error("Unexpected prompt") }, statusUpdate)
+    }
     val (finalAccessToken, newRefreshToken) = when (authType) {
         AuthType.Refresh -> refreshAccessToken(refreshToken, statusUpdate)
         else -> Pair(accessToken, refreshToken)
@@ -226,10 +229,19 @@ suspend fun microsoftAuthAsync(
     val xstsToken = authenticateXSTS(xblToken.first, xblToken.second, statusUpdate)
     Logger.debug(TAG, "Authenticating with Minecraft services")
     val authResponse = authenticateMinecraft(xstsToken, statusUpdate)
+    verifiedAccount(authResponse, newRefreshToken, xblToken.second, statusUpdate)
+}
+
+internal suspend fun verifiedAccount(
+    authResponse: MinecraftAuthResponse,
+    refresh: String,
+    userHash: String,
+    statusUpdate: (AsyncStatus) -> Unit
+): Account {
     Logger.debug(TAG, "Verifying Minecraft ownership")
     verifyGameOwnership(authResponse.accessToken, statusUpdate)
 
-    return@coroutineScope createAccount(authResponse, newRefreshToken, xblToken.second, statusUpdate)
+    return createAccount(authResponse, refresh, userHash, statusUpdate)
 }
 
 /**

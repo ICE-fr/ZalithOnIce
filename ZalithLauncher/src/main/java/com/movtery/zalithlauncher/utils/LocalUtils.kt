@@ -229,9 +229,15 @@ fun Locale.compareLangTag(
  * @param showToast 是否同时弹出 Toast
  * @suppress 未在主线程调用时会导致 Android 8.x 崩溃
  */
-fun copyText(label: String?, text: String?, context: Context, showToast: Boolean = true) {
+fun copyText(label: String?, text: String?, context: Context, showToast: Boolean = true, sensitive: Boolean = false) {
     val clipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    clipboardManager.setPrimaryClip(ClipData.newPlainText(label, text))
+    val clip = ClipData.newPlainText(label, text)
+    if (sensitive) {
+        clip.description.extras = android.os.PersistableBundle().apply {
+            putBoolean("android.content.extra.IS_SENSITIVE", true)
+        }
+    }
+    clipboardManager.setPrimaryClip(clip)
     if (showToast) {
         Toast.makeText(context, context.getString(R.string.generic_copied), Toast.LENGTH_SHORT).show()
     }
