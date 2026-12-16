@@ -212,7 +212,7 @@ androidComponents {
 // GameVersionNumber reads the packaged asset through Class.getResourceAsStream.
 val versionTestDir = layout.buildDirectory.dir("generated/versionTestResources").get().asFile
 val versionTestResources = tasks.register<Sync>("prepareVersionTestResources") {
-    from("src/main") { include("assets/game/versions.txt") }
+    from("src/main") { include("assets/game/versions.txt", "assets/game/version-alias.csv") }
     into(versionTestDir)
 }
 tasks.matching { it.name.endsWith("UnitTestJavaRes") }.configureEach {
