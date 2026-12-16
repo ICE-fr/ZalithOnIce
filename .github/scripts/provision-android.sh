@@ -9,7 +9,7 @@ curl -fsSL --retry 3 https://dl.google.com/android/repository/commandlinetools-l
 echo "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3  $tools/sdk.zip" | sha256sum -c -
 unzip -q "$tools/sdk.zip" -d "$tools"
 manager="$tools/cmdline-tools/bin/sdkmanager"
-packages=('platforms;android-37.0' 'platforms;android-37.2' 'build-tools;37.0.0'
+packages=('platforms;android-37.0' 'platforms;android-37.2' 'build-tools;36.0.0' 'build-tools;37.0.0'
           'ndk;25.2.9519653' 'ndk;27.0.12077973')
 "$manager" --sdk_root="$sdk" --install "${packages[@]}"
 for package in "${packages[@]}"; do
