@@ -24,8 +24,8 @@ import com.movtery.zalithlauncher.setting.unit.AbstractSettingUnit
 import com.movtery.zalithlauncher.ui.screens.content.elements.SortByEnum
 import com.movtery.zalithlauncher.ui.screens.content.versions.elements.LoadingState
 import com.movtery.zalithlauncher.utils.file.FolderFileCounter
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -127,6 +127,7 @@ class ContentManager<T : ManagedContent>(
             initialValue = null
         )
 
+    @Volatile
     private var refreshJob: Job? = null
 
     init {
@@ -137,25 +138,34 @@ class ContentManager<T : ManagedContent>(
      * 全量刷新
      */
     fun refresh(checkCount: Boolean = true) {
-        refreshJob?.cancel()
-        refreshJob = scope.launch {
+        // Publish ownership before an immediate dispatcher or fast read can finish.
+        val next = scope.launch(start = CoroutineStart.LAZY) {
             val currentJob = coroutineContext[Job]
-            _loadingState.value = LoadingState.Loading
-            _selected.value = emptySet()
-            if (checkCount) counter.checkDir()
-
+            synchronized(this@ContentManager) {
+                if (refreshJob !== currentJob) return@launch
+                _loadingState.value = LoadingState.Loading
+                _selected.value = emptySet()
+            }
             try {
-                _allItems.value = readAll()
-            } catch (e: CancellationException) {
-                throw e
+                if (checkCount) counter.checkDir()
+                val items = readAll()
+                synchronized(this@ContentManager) {
+                    if (refreshJob === currentJob) _allItems.value = items
+                }
             } finally {
-                if (refreshJob === currentJob) {
-                    // 只有最后一次刷新有权复位状态
-                    _loadingState.value = LoadingState.None
-                    refreshJob = null
+                synchronized(this@ContentManager) {
+                    if (refreshJob === currentJob) {
+                        refreshJob = null
+                        _loadingState.value = LoadingState.None
+                    }
                 }
             }
         }
+        val previous = synchronized(this) {
+            refreshJob.also { refreshJob = next }
+        }
+        previous?.cancel()
+        next.start()
     }
 
     /**

@@ -159,6 +159,16 @@ class ContentManagerTest {
         filteredItems.value?.map { it.file.name }
 
     @Test
+    fun immediateReadResetsLoadingState() {
+        scope.cancel()
+        scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        newFile("instant.jar")
+        val manager = createManager()
+        assertEquals(1, manager.allItems.value.size)
+        assertEquals(LoadingState.None, manager.loadingState.value)
+    }
+
+    @Test
     fun initialLoadPopulatesItemsSortedByName() = runBlocking {
         newFile("Charlie.jar")
         newFile("alpha.jar")
@@ -352,6 +362,7 @@ class ContentManagerTest {
         assertTrue(b.delete())
         manager.removeAllByFile(listOf(File(dir, "a.jar"), File(dir, "b.jar")))
 
+        manager.awaitFilteredNames(listOf("c.jar"))
         assertEquals(listOf("c.jar"), manager.filteredNames())
         assertEquals(setOf("c.jar"), manager.selected.value.map { it.file.name }.toSet())
     }
