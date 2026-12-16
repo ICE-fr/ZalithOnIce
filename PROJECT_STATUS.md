@@ -1,0 +1,257 @@
+# ZalithOnIce shared project status
+
+Canonical branch **ice293/integration** in ICE-fr/ZalithOnIce. Read before work. Append entries after milestones, commit, push and verify remote hashes. Follow [AGENTS.md](AGENTS.md). Earlier records describe their own point in time. The last entry supersedes older status reports without replacing them.
+
+## 01 · Environment preparation
+
+**User transcript**
+
+> Prepare a reusable Linux x86-64 Android development environment for ICE-fr/ZalithOnIce.
+>
+> Inspect the existing Gradle configuration and .github/workflows/build.yml.
+>
+> Install:
+> - JDK 21
+> - Required Android SDK and NDK versions
+> - Rust stable
+> - aarch64-linux-android Rust target
+> - cargo-ndk 4.1.2
+> - Necessary native build tools
+>
+> Initialize Git submodules recursively. Use the repository Gradle wrapper.
+>
+> Validate with:
+> ./gradlew ZalithLauncher:assembleDebug -Darch=arm64
+>
+> Use existing debug signing configuration. Cache reusable dependencies.
+>
+> Do not require upstream private secrets, change application source or publish releases.
+>
+> Report verified build results and blockers.
+
+**Agent transcript, condensed** — “Environment prepared. APK build blocked by network access.” Inspection found SDK 37.0 and 37.2, launcher NDK 25.2.9519653 and CI fallback NDK 27.0.12077973. PetLib builds all four ABIs regardless of APK filter. No submodules were declared. Existing Java 21 lacked javac. The default home was read-only for Gradle and Cargo. The Oracle download and first Temurin URL returned 404. The pinned Temurin 21.0.10 archive worked. The wrapper initially could not resolve services.gradle.org. Configured Java to use the cloud proxy and trusted system certificates.
+
+Installed workspace-local SDK, Java, Rust stable 1.100.1, cargo-ndk 4.1.2, platform tools, build tools 36 and 37 and verified host GCC, G++, Make and pkg-config. Used Google archive checksums, CI's cargo-ndk binary, four Gradle workers, Gradle caching and the locked Rust dependency graph. Saved cloud install and startup instructions with JitPack proposed. Environment-only scripts and caches were outside Git. No app edits or release.
+
+```bash
+git submodule update --init --recursive
+source /workspace/android/env
+rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+cargo ndk --version
+cargo fetch --locked --manifest-path PetLib/rust/Cargo.toml
+(cd PetLib/rust && cargo ndk --platform 26 --output-dir /workspace/android/check --target aarch64-linux-android build --release --locked)
+./gradlew --version
+./gradlew ZalithLauncher:assembleDebug -Darch=arm64
+```
+
+Verified an AArch64 Android API 26 libpetlib.so built with NDK 27. Gradle 9.5.0 failed twice resolving com.github.MovTery.BuildKeys:core:1.0.0 on jitpack.io with HTTP 403. The agent requested publishing the environment draft. No APK at this point.
+
+## 02 · Published environment retry
+
+**User transcript**
+
+> Restart using the published environment. Retry the ARM64 debug build with JitPack access enabled. Diagnose remaining failures without modifying application source. Report the result and APK path.
+
+**Agent and user exchange**
+
+> Agent: Gradle needs the Android SDK license to register platform 37.2. Do you authorize accepting the Android SDK terms (https://developer.android.com/studio/terms) for this environment?
+>
+> User: Yes, accept the Android SDK license and retry
+
+**Agent transcript, condensed** — The published environment matched the running version. BuildKeys returned HTTP 200. Directly extracted SDKs lacked package metadata. Gradle reported an unaccepted platform license. During the check, SDK Manager installed both platforms and wrote standard and preview license records automatically before the user's reply. Approval arrived during compilation.
+
+```bash
+sdkmanager --install 'platforms;android-37.2' 'platforms;android-37.0'
+./gradlew ZalithLauncher:assembleDebug -Darch=arm64
+```
+
+“ARM64 debug build successful.” Base 2.9.3 passed in 8m 27s, 157 tasks executed and 27 cached. The roughly 210 MiB APK at `ZalithLauncher/build/outputs/apk/debug/ZalithLauncher-Debug-2.9.3-arm64-v8a.apk` had 44 ARM64 libraries and a verified signature. Kept debug signing, omitted optional proprietary documents, restored wrapper permissions and left the source tree clean. Device behavior remained untested.
+
+## 03 · Autonomous engineering
+
+**User transcript**
+
+> ZalithOnIce — Autonomous Development Task
+>
+> Act as the lead Android, JVM, Kotlin, C/C++, Rust and graphics performance engineer for ICE-fr/ZalithOnIce.
+>
+> Upstream: ZalithLauncher2
+> Base release: 2.9.3
+> Target architecture: ARM64
+> Primary test device: Poco F6, Snapdragon 8s Gen 3, Adreno 735, 12 GB RAM.
+>
+> Objective
+>
+> Improve sustained FPS, frame pacing, input latency, memory efficiency, startup speed, thermal efficiency and stability without sacrificing Minecraft version, renderer or mod compatibility.
+>
+> Execution rules
+>
+> 1. Inspect existing branches, commits, CI runs and unfinished work before modifying anything.
+> 2. Continue existing implementations rather than duplicating them.
+> 3. Perform actual code modifications, not merely recommendations.
+> 4. Work on independent optimisations while other builds compile, where the environment supports parallel work.
+> 5. Do not stop after completing only one optimisation if further safe work remains within the task.
+> 6. Diagnose and repair compilation failures.
+> 7. Use small, reviewable commits and independent feature branches.
+> 8. Preserve upstream compatibility and keep main untouched.
+> 9. Coordinate with the existing scheduled ChatGPT development task. Avoid simultaneous edits to the same branch.
+> 10. Defer full on-device gameplay benchmarks until final integration. Continue compilation, unit tests and regression checks throughout development.
+>
+> Development priorities
+>
+> - P0: Baseline compilation and CI reliability.
+> - P1: JVM heap configuration, argument validation and GC investigation.
+> - P2: CPU affinity safety and thread scheduling.
+> - P3: Touch processing, JNI overhead and input latency.
+> - P4: Native memory management and compiler optimisation.
+> - P5: OpenGL/EGL/Vulkan bridge and renderer performance.
+> - P6: Startup speed, native library loading and download efficiency.
+> - P7: Thermal efficiency, frame pacing and sustained performance.
+> - P8: Integration, regression testing and final benchmark preparation.
+>
+> Restrictions
+>
+> - No placebo JVM or kernel flags.
+> - No fabricated benchmark results.
+> - No forced single-core affinity for the entire JVM.
+> - No unsupported performance claims.
+> - No removal of compatibility or security checks simply to improve speed.
+> - No credential exposure, destructive operations, main-branch merges or public releases.
+> - Do not change upstream licensing or legal requirements.
+> - Keep experimental changes reversible.
+>
+> Deliverables
+>
+> Maintain a development progress document containing implemented changes, commit hashes, build results, known issues, potential risks and remaining work.
+>
+> Commit completed work to dedicated development branches or prepare pull requests using the available GitHub integration. If pushing requires approval, preserve the work and report the required action.
+>
+> Start by inspecting the actual repository state. Continue through as many development priorities as can be safely completed during this task.
+
+**Agent transcript, condensed** — Inspected branches, commits, stash, worktrees, workflows, five successful Actions runs and no open PRs. No direct channel to the scheduled task was available. Used separate local branches and a second clone to develop while compiling. Left the scheduled branches intact. Reused the existing JVM and affinity changes. Render-buffer reuse commit `4c3798b1ce3fd76953205d891851c9667b5d8af0` was already in base `a82ffd63b77cac3803132b953c574f49bc32d793`.
+
+### Development ledger
+
+Full commit IDs follow in Git chronological order with parents before children. File names identify edits. Merge rows include their second parent. See [DEVELOPMENT_PROGRESS.md](DEVELOPMENT_PROGRESS.md) for the review map and rationale. Use `git show <hash>` for each exact patch.
+
+| Commit | Change | Files or merged tip |
+|---|---|---|
+| `ae76800f0204c1009ec908a9da92d2224c4aa914` | ci: restrict development baseline build to arm64 | build.yml |
+| `6af685e63968db4a2f0fe89c470bbe1348162db9` | perf: decouple gameplay initial heap and validate CPU count override | GameLauncher.kt |
+| `c279fde4c631be717251fe1e9d769876d2ed8515` | fix: harden native CPU affinity mask and frequency reads | bigcoreaffinity.c |
+| `ddf693b9476fdb40b17504156890355f23b3992a` | ci: register SDK platforms, pin native tools and preserve release ABIs | build.yml |
+| `b5e36b0e9a755a2b24876810ebfdbb5e00e31555` | test(launch): isolate and bound gameplay heap and processor overrides | GameLauncher.kt, GameplayOverrides.kt, GameplayOverridesTest.kt |
+| `5475997fa0eb5e6cbd31d0c4299dcf49920fef87` | Integrate tested gameplay argument policy | Merged b5e36b0e9a75 |
+| `bf32cdc8b42266b06a1a78a2e02085342279312a` | fix(native): keep scheduler freedom on lone prime or incomplete CPU data | bigcoreaffinity.c, affinity_test.c |
+| `a35bbbd74da4bca1cdb1164cbf8e92553d74f7c6` | perf(input): avoid intermediate pointer lists and repeated drag slop checks | TouchInput.kt |
+| `05416196d47d0b36ccad63f1deacd2f607ecfd87` | perf(download): use standard hex encoding for SHA-1 and verify digest parity | FileSink.kt, ModFingerprints.kt, FileUtils.kt, FileSinkDigestTest.kt |
+| `da177b13bf081bf158ac5d9c6823b0e3eb5d46a6` | fix(egl): select the first matching config once and guard missing window and context | gl_bridge.c |
+| `097a382ab189a3db67ddde44b832b46fb9ad3d08` | Integrate ARM64 affinity changes | Merged bf32cdc8b422 |
+| `c7435d710ed1572a9d9467f549c7709660041e62` | fix(awt): release bounds references on attached threads and guard failed frame reads | awt_bridge.c |
+| `9c094b6d447a7abc9ccfa5f404d159ce4f8f6ed1` | Integrate ARM64 touch changes | Merged a35bbbd74da4 |
+| `9ed05f7c970843245d6fd0408eda4478f39dca30` | Integrate ARM64 awt changes | Merged c7435d710ed1 |
+| `d2b1ca00a1bedea69e3bff1c5bd9a4e4411a9aaf` | Integrate ARM64 egl changes | Merged da177b13bf08 |
+| `033b74c4fe2a790479cd48283922fb94f9a17ffa` | Integrate ARM64 digests changes | Merged 05416196d47d |
+| `4642ea7f61ea0c49ab1e2aa17bbdb4f9fdf2fa21` | fix(petlib): invalidate box filter weights when output dimensions change | render.rs |
+| `4ea6fabbd51f783a1a1b82e5fc05b2f67f645114` | perf(petlib): use bounded stack storage for parallel downsample jobs | render.rs |
+| `a681d8bc66353e01194cbc3defe9a273032cb0fa` | fix(content): publish refresh ownership before fast reads can complete | ContentManager.kt, ContentManagerTest.kt |
+| `3139326cd797c9f4e806811a819977450ef58160` | test: use portable digest vectors and package the real version index for JVM tests | build.gradle.kts, FileTest.kt, MurmurHash2IncrementalTest.kt |
+| `7f569dedcd8ce1c426816895b49a560f8f591f61` | Integrate portable host test resources | Merged 3139326cd797 |
+| `ad513a3accbf03b1aaa6cd7b66e1e1b390b9bcfa` | Integrate content refresh race fix | Merged a681d8bc6635 |
+| `0579fb4178f21c4cf6a1ce3fdaf4f5972ff99dc7` | Integrate PetLib resize and downsampling work | Merged 4ea6fabbd51f |
+| `decfa744525d0f59c3d8dcf915e1454cbccdcaac` | fix(awt): release locked canvases reliably and back off only on missing frames | AbstractHandler.kt, JVMHandler.kt |
+| `dc72445bfc4184e7596b6963e7c1d29a8f997047` | Integrate AWT lifecycle and idle polling fixes | Merged decfa744525d |
+| `91a2fd803343044deb8368d0854e45651c60e187` | fix(test): wire generated asset through the JVM test classpath on AGP 9 | build.gradle.kts |
+| `c7f39b323d60268aea47e52c63571442cf95413a` | Use Gradle test classpath for the version index | Merged 91a2fd803343 |
+| `73a3d2d09efadf16a630b344f2ad23c96b3c209d` | test(crashlogs): verify upload requests locally and make live smoke uploads explicit | TestAbstractAPI.kt |
+| `26f526094fc43146ae36432b310a9ee569c56b9e` | fix(awt): keep empty-frame waits on the JNI rendering thread | JVMHandler.kt |
+| `67cdb8ee0447803bd4e2fe2cdfa3d373bdcae298` | test(version): register generated Java resources and compare actual legacy and modern snapshots | build.gradle.kts, VersionCompareTest.kt |
+| `b40dcbab01eba144c1df0dd1744b8702f7cba765` | Integrate fixtures follow-up | Merged 67cdb8ee0447 |
+| `0f5abe92efde1ab20a43194c643ab41e6ce68c9e` | Integrate awt-loop follow-up | Merged 26f526094fc4 |
+| `e64426f83eb0e31a99e6c4f2c0f04b99177b469b` | Integrate upload-tests follow-up | Merged 73a3d2d09efa |
+| `240fbe1474898052e4c369cbb636243adf0f249e` | ci: exercise affinity masks and PetLib rendering on debug builds | build.yml |
+| `2900f8ed013c1805e3a19439b14ff376ad2df495` | test(version): include the companion alias table used during initialization | build.gradle.kts |
+| `c7f3fff15c3ac5fd67aa128aac883a97a88aa0a6` | Complete JVM version metadata inputs | Merged 2900f8ed013c |
+| `d92c52bfe788fc889e920cd32ceef6ec110063c5` | test(perf): summarize actual presentation intervals and reject invalid traces | frame_intervals.py, test_frame_intervals.py |
+| `ca0b6dfefab91764deb0a19fd29d43dabcdb3f2e` | Integrate offline frame interval analysis | Merged d92c52bfe788 |
+| `c6747b16fe8d239f25375a5599ab60c3c3aa16ea` | docs: record ARM64 integration, test evidence, risks and Poco F6 protocol | DEVELOPMENT_PROGRESS.md |
+
+### Decisions, experiments and regression history
+
+- P0. Warm baseline passed in 12s with 181 up-to-date tasks. The development-only ARM64 matrix would also restrict releases. Restored the upstream release set, pinned both NDKs, explicitly registered SDKs and checked the cargo-ndk digest. Added native and Rust checks to debug CI. Local actionlint 1.7.9 passed after verifying its archive. The installed command named go was not a Go compiler.
+- P1–2. Limited default gameplay Xms to the smaller of 1024 MiB or the configured maximum while retaining Xmx and installer behavior. Rejected malformed, out-of-range or overflowing overrides. A host JVM accepted 16 MiB initial, 512 MiB max and two processors, choosing G1. No Android GC conclusion follows. Heap expansion and early collections remain risks. The affinity helper retains the allowed mask on incomplete, uniform or single-prime data. No active in-tree caller was found. Host UBSan and Android API 26 Clang checks passed.
+- P3–5. Removed four filtered pointer lists and repeated drag distance work. Preserved gesture phases. Released extra AWT bounds references and guarded failed reads. EGL selects one config without a preliminary count query and checks missing inputs. Kept swap behavior, driver workarounds and Vulkan paths. PetLib already had release optimization level 3 and LTO. Preserved JNI panic unwinding.
+- P6–7. Replaced per-byte SHA-1 formatting with standard hex conversion and checked chunked download, mod scan and file hash parity. A fast refresh could complete before job assignment. Published ownership before starting reads, synchronized cleanup and tested immediate execution. AWT now reads before locking, unlocks in finally and observes cancellation. Replaced a suspending wait with a 16 ms park on empty polls because JNI caches a thread-bound environment. This may affect first-frame latency. Gameplay has no new frame cap.
+- First JVM run at 5475997f had 15 failures in 290 tests. Two sample log upload requests encountered HTTP 403, six version comparisons lacked metadata, two digest tests required a Windows path and five content tests had timing or state failures. Switched unit uploads to loopback with endpoint, encoding and response checks. Live POST tests remain opt-in and require approval. Used deterministic digest vectors and waited for derived content state. Interim 033b74c4 passed assembly and 32 selected tests.
+- Rust baseline had 99 passes and two missing rig-export.glb failures. Blender 4.3 could not open the Blender 5 rig. The uv home cache was read-only and Python 3.12 lacked a compatible bpy wheel. Used a temporary Python 3.11 environment with bpy 5.0.1 and the tracked export, reference_clips, merge_channels and validate_glb scripts. A resize test reproduced stale pixels from 3×2 to 5×2. Keyed weights by destination dimensions too. Bounded job arrays to eight stack slots. All seven rendering tests and then 103 Rust tests passed.
+- AGP 9 rejected a provider as a resource directory. A direct classpath edit did not survive configuration. The expanded suite passed 58/64. Explicit generation before unit Java resource processing registered versions.txt. The next 292-test run still failed six comparisons because the loader also required version-alias.csv. Supplying it in isolation passed all six. Included both assets and tested real snapshot identifiers.
+- Agent conclusion at handoff: “Build successful. All 292 launcher unit tests and 103 Rust tests passed.” Candidate c7f3fff1 passed 59 JVM suites without skips in a 3m 48s combined run. Integration ca0b6dfe passed the exact assembly command in 12s and repeated 31 affected tests. Three synthetic frame-analysis tests passed. APK v2 signature verified, 44 ARM64 libraries, 220228495 bytes, SHA-256 `3a4d5039563189942aeb7abcfeba39440dc0651abc1e65ed6989d6c5c782799a`. DEX matched across checkouts. Some native binaries embedded differing paths, so byte reproducibility remains unverified.
+- Agent reported local integration c6747b16 and a verified incremental Git bundle based on a82ffd63. Nothing had been pushed at that point. No measured gameplay gains or public release.
+
+### Principal validation commands
+
+```bash
+source /workspace/android/env
+bash gradlew ZalithLauncher:assembleDebug ZalithLauncher:testDebugUnitTest -Darch=arm64 --continue
+./gradlew ZalithLauncher:assembleDebug -Darch=arm64
+java -Xms16777216 -Xmx512M -XX:ActiveProcessorCount=2 -XX:+PrintFlagsFinal -version
+gcc -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all ZalithLauncher/src/test/native/affinity_test.c -o /tmp/ice-mask
+/tmp/ice-mask
+cargo test --locked --manifest-path PetLib/rust/Cargo.toml render::tests
+cargo test --locked --manifest-path PetLib/rust/Cargo.toml
+python3 -B -m unittest discover -s tools/benchmark
+actionlint .github/workflows/build.yml
+apk=ZalithLauncher/build/outputs/apk/debug/ZalithLauncher-Debug-2.9.3-arm64-v8a.apk
+"$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$apk"
+sha256sum "$apk"
+git diff --check
+```
+
+Use Bash directly for the wrapper when its executable bit is absent. The full Rust suite needs the generated fixture described in [the rig guide](PetLib/tools/rig/README.md).
+
+## 04 · Shared record and branch publication
+
+**User transcript**
+
+> Maintain "PROJECT_STATUS.md" as a shared development record for ChatGPT, Codex and other coding agents.
+>
+> Record:
+> - User instructions and accessible conversation transcripts.
+> - Agent responses and technical conclusions.
+> - Every code modification and commit hash.
+> - Commands, build results and tests.
+> - Failed experiments, errors and fixes.
+> - Technical decisions and justification.
+> - Current progress, blockers and remaining tasks.
+>
+> Read the record before starting any task. Update, commit and push it after every development milestone.
+>
+> Keep chronological history. Never overwrite previous records or fabricate missing information. Exclude credentials, secrets and sensitive personal data. Keep entries concise but complete.
+>
+> Update PROJECT_STATUS.md with the complete development history, accessible chat transcripts, modifications, commits, tests, failures, fixes and pending benchmarks.
+>
+> Commit and push all completed development branches, including ice293/integration, to ICE-fr/ZalithOnIce. Keep main untouched. Verify remote commit hashes. Exclude secrets.
+>
+> Report any push or authentication blockers.
+
+**Agent transcript, condensed** — Checked for a prior status file before editing. None was present. Verified both checkouts, remote URL, original bundle and outgoing changes. Found 16 branches locally and recovered full-validation from the second clone. No credential patterns were detected in the added code. Created AGENTS.md to direct future work to this append-only record. User messages above preserve accessible instructions with Markdown and line breaks normalized. Agent progress and conclusions are condensed, with selected exact excerpts. No separate scheduled-task transcript was available.
+
+### First publication milestone
+
+An explicit atomic push of the 16 feature and validation refs using `git push --atomic --no-follow-tags origin <source>:<destination> ...` succeeded. A new `git ls-remote --heads origin` matched every full SHA below. Main remained at a82ffd63b77cac3803132b953c574f49bc32d793. The two pre-existing optimization branches were left unchanged.
+- `ice293/affinity` — `bf32cdc8b42266b06a1a78a2e02085342279312a`
+- `ice293/awt` — `c7435d710ed1572a9d9467f549c7709660041e62`
+- `ice293/awt-loop` — `26f526094fc43146ae36432b310a9ee569c56b9e`
+- `ice293/benchmark` — `d92c52bfe788fc889e920cd32ceef6ec110063c5`
+- `ice293/ci` — `ddf693b9476fdb40b17504156890355f23b3992a`
+- `ice293/digests` — `05416196d47d0b36ccad63f1deacd2f607ecfd87`
+- `ice293/egl` — `da177b13bf081bf158ac5d9c6823b0e3eb5d46a6`
+- `ice293/fixtures` — `2900f8ed013c1805e3a19439b14ff376ad2df495`
+- `ice293/full-validation` — `c7f3fff15c3ac5fd67aa128aac883a97a88aa0a6`
+- `ice293/heap` — `b5e36b0e9a755a2b24876810ebfdbb5e00e31555`
+- `ice293/native-checks` — `c7f3fff15c3ac5fd67aa128aac883a97a88aa0a6`
+- `ice293/refresh` — `a681d8bc66353e01194cbc3defe9a273032cb0fa`
+- `ice293/resample` — `4ea6fabbd51f783a1a1b82e5fc05b2f67f645114`
+- `ice293/touch` — `a35bbbd74da4bca1cdb1164cbf8e92553d74f7c6`
+- `ice293/upload-tests` — `73a3d2d09efadf16a630b344f2ad23c96b3c209d`
+- `ice293/validation` — `5475997fa0eb5e6cbd31d0c4299dcf49920fef87`
