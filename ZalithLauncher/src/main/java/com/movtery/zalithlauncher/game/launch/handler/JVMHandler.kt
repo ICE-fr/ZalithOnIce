@@ -18,7 +18,6 @@
 
 package com.movtery.zalithlauncher.game.launch.handler
 
-import android.graphics.Canvas
 import android.graphics.Paint
 import android.view.KeyEvent
 import android.view.Surface
@@ -38,8 +37,11 @@ import com.movtery.zalithlauncher.ui.screens.game.elements.LogState
 import com.movtery.zalithlauncher.utils.logging.Logger
 import com.movtery.zalithlauncher.viewmodel.ErrorViewModel
 import com.movtery.zalithlauncher.viewmodel.EventViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private const val TAG = "JVMHandler"
@@ -70,40 +72,38 @@ class JVMHandler(
         val canvasHeight = screenSize.height
 
         scope.launch(Dispatchers.Default) {
-            var canvas: Canvas?
             val rgbArrayBitmap = createBitmap(canvasWidth, canvasHeight)
             val paint = Paint()
             // 帧缓冲区跨帧复用，避免每帧在 Java 堆分配全屏大数组
             var rgbArray = IntArray(canvasWidth * canvasHeight)
 
             try {
-                while (!mIsSurfaceDestroyed && surface.isValid) {
-                    canvas = surface.lockCanvas(null)
-                    canvas?.drawRGB(0, 0, 0)
-
+                while (isActive && !mIsSurfaceDestroyed && surface.isValid) {
                     var frameLength = ZLBridge.renderAWTScreenFrame(rgbArray)
                     if (frameLength > rgbArray.size) {
                         // Cacio 屏幕尺寸变化，重建缓冲区后重取一帧
                         rgbArray = IntArray(frameLength)
                         frameLength = ZLBridge.renderAWTScreenFrame(rgbArray)
                     }
-                    if (frameLength > 0) {
-                        canvas?.withSave {
-                            rgbArrayBitmap.setPixels(
-                                rgbArray,
-                                0,
-                                canvasWidth,
-                                0,
-                                0,
-                                canvasWidth,
-                                canvasHeight
-                            )
-                            this.drawBitmap(rgbArrayBitmap, 0f, 0f, paint)
+                    // Never hold a surface buffer across the JVM call or a resize retry.
+                    if (!isActive || mIsSurfaceDestroyed || !surface.isValid) break
+                    val canvas = surface.lockCanvas(null)
+                    try {
+                        canvas.drawRGB(0, 0, 0)
+                        if (frameLength > 0 && frameLength <= rgbArray.size) {
+                            canvas.withSave {
+                                rgbArrayBitmap.setPixels(rgbArray, 0, canvasWidth, 0, 0, canvasWidth, canvasHeight)
+                                drawBitmap(rgbArrayBitmap, 0f, 0f, paint)
+                            }
                         }
+                    } finally {
+                        surface.unlockCanvasAndPost(canvas)
                     }
-
-                    canvas?.let { surface.unlockCanvasAndPost(it) }
+                    // The embedded VM can be unavailable during startup. Only back off on empty polls.
+                    if (frameLength <= 0) delay(16)
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (throwable: Throwable) {
                 Logger.error(TAG, "An exception occurred while rendering the AWT frame.", throwable)
             } finally {
