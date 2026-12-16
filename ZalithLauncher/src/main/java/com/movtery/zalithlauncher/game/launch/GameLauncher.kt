@@ -250,7 +250,27 @@ class GameLauncher(
     }
 
     override fun progressFinalUserArgs(args: MutableList<String>, ramAllocation: Int) {
-        super.progressFinalUserArgs(args, version.getRamAllocation(activity))
+        val maxHeapMiB = version.getRamAllocation(activity)
+        // Only Minecraft launches use the smaller initial heap; installer defaults remain intact.
+        val requestedInitialHeap = args.lastOrNull { it.startsWith("-Xms") }
+        val requestedProcessors = args.lastOrNull { it.startsWith("-XX:ActiveProcessorCount") }
+        val availableProcessors = java.lang.Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        val initialHeapBytes = parseInitialHeap(requestedInitialHeap, maxHeapMiB)
+        val processorOverride = parseProcessorCount(requestedProcessors, availableProcessors)
+
+        super.progressFinalUserArgs(args, maxHeapMiB)
+        args.purgeArg("-Xms")
+        args.add(initialHeapBytes?.let { "-Xms$it" } ?: "-Xms${minOf(1024, maxHeapMiB)}M")
+        if (processorOverride != null) {
+            args.purgeArg("-XX:ActiveProcessorCount")
+            args.add("-XX:ActiveProcessorCount=$processorOverride")
+        }
+        if (requestedInitialHeap != null && initialHeapBytes == null) {
+            Logger.info(TAG, "Invalid initial heap override; using the default initial heap.")
+        }
+        if (requestedProcessors != null && processorOverride == null) {
+            Logger.info(TAG, "Invalid processor count override; using the detected count.")
+        }
         if (Renderers.isCurrentRendererValid()) {
             args.add("-Dorg.lwjgl.opengl.libname=${getGameRendererLibrary(version, configuredRenderer)}")
         }
