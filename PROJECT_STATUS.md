@@ -374,3 +374,7 @@ User retested diagnostic APK: failed step Requesting an Xbox Security Token (XST
 - bash gradlew ZalithLauncher:testDebugUnitTest --tests '*JavaEditionLoginTest' --tests '*LoginErrorParserTest' --tests '*ConsumerOAuthTest' -Darch=arm64 --offline passed 28/28 including empty 401 with X-Err header. No local APK rebuild. Use dedicated branch CI for diagnostics. No authentication fix claimed. If no code appears, check automatic time, Xbox profile/terms and family permissions. Title refusal requires authorized application access. No main or release changes.
 
 - Verified 15c8c1cf on integration and 7a73f2f39936acf62fd4b98761b853e6c920dad9 on ice293/sisu-diagnostics. Hosted ARM64 build, regressions and artifact upload passed https://github.com/ICE-fr/ZalithOnIce/actions/runs/49835785116. Integration updated with records only pending live rejection code.
+
+
+### SISU diagnostic retest
+User reports same XSTS HTTP 401 at sisu.xboxlive.com; no XErr visible in dialog. No root cause established. Confirm exact installed build, test fresh login with same account in stock Zalith and verify Xbox profile/terms and automatic time. If stock succeeds, isolate experimental provider request differences and report a sanitized reproduction upstream to MinecraftAuth maintainers for supported configuration guidance. No speculative rebuild or identity spoofing. Preserve existing tests, ₹0 budget.
