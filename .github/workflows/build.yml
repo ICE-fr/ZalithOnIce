@@ -24,46 +24,43 @@ on:
       LEGAL_DOCS_TOKEN:
         required: false
 
+permissions:
+  contents: read
+
 jobs:
   build:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && (inputs.variant == 'Debug' || inputs.variant == 'Release')
     runs-on: ubuntu-latest
     strategy:
       matrix:
         arch: ${{ fromJSON(inputs.variant == 'Release' && '["all","arm","arm64","x86","x86_64"]' || '["arm64"]') }}
       fail-fast: false
 
-    env:
-      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-      STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-      OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
-      CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
-      LEGAL_DOCS_TOKEN: ${{ secrets.LEGAL_DOCS_TOKEN }}
-
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           submodules: recursive
+          persist-credentials: false
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: "temurin"
           java-version: "21"
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v5
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5
         with:
           add-job-summary: "on-failure"
 
       - name: Setup Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
 
       - name: Cache Rust build
-        uses: actions/cache@v4
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
             ~/.cargo/registry
@@ -82,9 +79,7 @@ jobs:
           cargo ndk --version
 
       - name: Install launcher and PetLib SDK components
-        run: |
-          sdkmanager --install "platforms;android-37.0" "platforms;android-37.2" "build-tools;37.0.0" "ndk;25.2.9519653" "ndk;27.0.12077973"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+        run: bash .github/scripts/provision-android.sh
 
       - name: Check CPU masks and PetLib rendering
         if: inputs.variant == 'Debug'
@@ -93,33 +88,53 @@ jobs:
           "$RUNNER_TEMP/affinity-test"
           cargo test --locked --manifest-path PetLib/rust/Cargo.toml render::tests
 
-      - name: Build APK for ${{ matrix.arch }}
-        run: |
-          chmod +x gradlew
-          ./gradlew "ZalithLauncher:assemble$VARIANT" -Darch=${{ matrix.arch }}
+      - name: Build ARM64 debug APK
+        if: inputs.variant == 'Debug'
+        run: bash gradlew ZalithLauncher:assembleDebug -Darch=arm64
+
+      - name: Build release APK for ${{ matrix.arch }}
+        if: inputs.variant == 'Release'
+        run: bash gradlew ZalithLauncher:assembleRelease -Darch="${{ matrix.arch }}"
         env:
-          VARIANT: ${{ inputs.variant }}
+          KEY_PASSWORD: ${{ github.event_name == 'release' && secrets.KEY_PASSWORD || '' }}
+          STORE_PASSWORD: ${{ github.event_name == 'release' && secrets.STORE_PASSWORD || '' }}
+          OAUTH_CLIENT_ID: ${{ github.event_name == 'release' && secrets.OAUTH_CLIENT_ID || '' }}
+          CURSEFORGE_API_KEY: ${{ github.event_name == 'release' && secrets.CURSEFORGE_API_KEY || '' }}
+          LEGAL_DOCS_TOKEN: ${{ github.event_name == 'release' && secrets.LEGAL_DOCS_TOKEN || '' }}
+
+      - name: Verify debug signing and ARM64 packaging
+        if: inputs.variant == 'Debug'
+        run: |
+          apks=(ZalithLauncher/build/outputs/apk/debug/*.apk)
+          test "${#apks[@]}" -eq 1
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose "${apks[0]}"
+          abis=$(unzip -Z1 "${apks[0]}" | awk -F/ '/^lib\/.*\.so$/ {print $2}' | sort -u)
+          test "$abis" = arm64-v8a
+
+      - name: Run host regressions
+        if: inputs.variant == 'Debug'
+        run: |
+          python3 -B -m unittest discover -s tools/benchmark
+          bash gradlew testDebugUnitTest -Darch=arm64 --continue
 
       - name: Upload Release APK for ${{ matrix.arch }}
         if: inputs.variant == 'Release'
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release apk (${{ matrix.arch }})
           path: ZalithLauncher/build/outputs/apk/release/*.apk
 
       - name: Upload Release Mapping for ${{ matrix.arch }}
         if: inputs.variant == 'Release'
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: mapping (${{ matrix.arch }})
           path: ZalithLauncher/build/outputs/mapping/release/mapping.txt
 
       - name: Upload Debug APK for ${{ matrix.arch }}
         if: inputs.variant == 'Debug'
-        continue-on-error: true
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
+          if-no-files-found: error
           name: debug apk (${{ matrix.arch }})
           path: ZalithLauncher/build/outputs/apk/debug/*.apk
