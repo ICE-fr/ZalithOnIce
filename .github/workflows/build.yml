@@ -86,6 +86,13 @@ jobs:
           sdkmanager --install "platforms;android-37.0" "platforms;android-37.2" "build-tools;37.0.0" "ndk;25.2.9519653" "ndk;27.0.12077973"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
 
+      - name: Check CPU masks and PetLib rendering
+        if: inputs.variant == 'Debug'
+        run: |
+          gcc -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all ZalithLauncher/src/test/native/affinity_test.c -o "$RUNNER_TEMP/affinity-test"
+          "$RUNNER_TEMP/affinity-test"
+          cargo test --locked --manifest-path PetLib/rust/Cargo.toml render::tests
+
       - name: Build APK for ${{ matrix.arch }}
         run: |
           chmod +x gradlew
