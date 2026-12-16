@@ -55,6 +55,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -239,9 +240,30 @@ internal suspend fun verifiedAccount(
     statusUpdate: (AsyncStatus) -> Unit
 ): Account {
     Logger.debug(TAG, "Verifying Minecraft ownership")
-    verifyGameOwnership(authResponse.accessToken, statusUpdate)
+    minecraftStep(LoginStage.MINECRAFT_ENTITLEMENTS) {
+        verifyGameOwnership(authResponse.accessToken, statusUpdate)
+    }
+    return minecraftStep(LoginStage.MINECRAFT_PROFILE) {
+        createAccount(authResponse, refresh, userHash, statusUpdate)
+    }
+}
 
-    return createAccount(authResponse, refresh, userHash, statusUpdate)
+internal suspend fun <T> minecraftStep(stage: LoginStage, request: suspend () -> T): T {
+    try {
+        return request()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        currentCoroutineContext().ensureActive()
+        val error = (e as? AccountLoginException)?.error
+        if (error is LoginError.GameNotOwned) throw e
+        val host = "api.minecraftservices.com"
+        if (error is LoginError.Api) {
+            throw AccountLoginException(LoginError.Api(stage, error.httpStatus,
+                com.movtery.zalithlauncher.game.account.LoginApiError(path = host)))
+        }
+        throw AccountLoginException(LoginError.Local(stage, "Minecraft request failed at $stage ($host)."))
+    }
 }
 
 /**

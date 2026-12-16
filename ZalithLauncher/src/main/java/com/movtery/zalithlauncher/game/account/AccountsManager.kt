@@ -36,6 +36,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.apache.commons.io.FileUtils
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -94,7 +96,11 @@ object AccountsManager {
         _refreshWardrobe.update { !it }
     }
 
-    private suspend fun suspendReloadAccounts() {
+    // Serialize the Room snapshot and its publication. An older reload must
+    // never replace the snapshot published after a successful login.
+    private val reloadLock = Mutex()
+
+    private suspend fun suspendReloadAccounts() = reloadLock.withLock {
         val loadedAccounts = accountDao.getAllAccounts().map { it.fromDatabase() }
         _accounts.clear()
         _accounts.addAll(loadedAccounts)
@@ -192,6 +198,18 @@ object AccountsManager {
      */
     fun isSessionValidated(account: Account): Boolean =
         sessionValidatedAccounts.contains(account.uniqueUUID)
+
+    internal fun loadLoginCosmetics(account: Account) {
+        scope.launch {
+            try {
+                account.downloadYggdrasil()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                Logger.warning(TAG, "Could not refresh Microsoft account cosmetics")
+            }
+        }
+    }
 
     fun markSessionValidated(account: Account) {
         sessionValidatedAccounts.add(account.uniqueUUID)

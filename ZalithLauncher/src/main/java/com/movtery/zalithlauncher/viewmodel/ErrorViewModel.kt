@@ -27,19 +27,19 @@ import com.movtery.zalithlauncher.ui.AndroidStringText
 import com.movtery.zalithlauncher.ui.theme.showThemed
 import com.movtery.zalithlauncher.ui.toAndroidString
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class ErrorViewModel : ViewModel() {
-    private val _errorEvents = MutableSharedFlow<ThrowableMessage>()
-    val errorEvents: SharedFlow<ThrowableMessage> = _errorEvents
+    // STARTED collectors detach while a browser is foregrounded. Deliver each
+    // queued dialog once on return, without replaying already displayed errors.
+    private val pending = Channel<ThrowableMessage>(Channel.BUFFERED)
+    val errorEvents = pending.receiveAsFlow()
 
     fun showError(message: ThrowableMessage) {
-        viewModelScope.launch {
-            _errorEvents.emit(message)
-        }
+        if (pending.trySend(message).isFailure) viewModelScope.launch { pending.send(message) }
     }
 
     /**

@@ -1,7 +1,14 @@
 package com.movtery.zalithlauncher.game.account.microsoft
 
 import com.movtery.zalithlauncher.game.account.AccountLoginException
+import com.movtery.zalithlauncher.game.account.LoginError
+import com.movtery.zalithlauncher.game.account.LoginStage
+import com.movtery.zalithlauncher.game.account.LoginApiError
+import com.movtery.zalithlauncher.game.account.persistMicrosoftLogin
+import com.movtery.zalithlauncher.ui.androidText
+import com.movtery.zalithlauncher.viewmodel.ErrorViewModel
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
 import net.lenni0451.commons.httpclient.HttpClient
 import net.lenni0451.commons.httpclient.HttpResponse
 import net.lenni0451.commons.httpclient.executor.RequestExecutor
@@ -48,16 +55,7 @@ class JavaEditionLoginTest {
     }
 
     @Test fun refreshedSessionExchangesXboxAndMinecraftTokens() = runBlocking {
-        val xbox = """{"NotAfter":"2099-01-01T00:00:00Z","Token":"fixture","DisplayClaims":{"xdi":{"did":"device"},"xti":{"tid":"title"},"xui":[{"uhs":"user"}]}}"""
-        val client = mock {
-            200 to when (it.getURL().host) {
-                "login.live.com" -> grant
-                "device.auth.xboxlive.com" -> xbox
-                "sisu.xboxlive.com" -> """{"UserToken":$xbox,"TitleToken":$xbox,"AuthorizationToken":$xbox}"""
-                "api.minecraftservices.com" -> """{"token_type":"Bearer","access_token":"game","expires_in":3600}"""
-                else -> error("Unexpected host")
-            }
-        }
+        val client = mock { 200 to success(it.getURL().host) }
         val manager = javaSession(JAVA_BINDING + "old", { _, _ -> fail() }, client)
         assertEquals("game", manager.minecraftToken.upToDate.token)
         assertEquals("user", manager.javaXstsToken.upToDate.userHash)
@@ -101,5 +99,101 @@ class JavaEditionLoginTest {
         }
         assertTrue(job.isCancelled)
         assertEquals(2, calls)
+    }
+    private val xbox = """{"NotAfter":"2099-01-01T00:00:00Z","Token":"fixture","DisplayClaims":{"xdi":{"did":"device"},"xti":{"tid":"title"},"xui":[{"uhs":"user"}]}}"""
+
+    private fun success(host: String) = when (host) {
+        "login.live.com" -> grant
+        "device.auth.xboxlive.com" -> xbox
+        "sisu.xboxlive.com" -> """{"UserToken":$xbox,"TitleToken":$xbox,"AuthorizationToken":$xbox}"""
+        "api.minecraftservices.com" -> """{"token_type":"Bearer","access_token":"game","expires_in":3600}"""
+        else -> error("Unexpected host")
+    }
+
+    @Test fun rejectionIdentifiesOnlyStageHostAndAllowedCode() {
+        val stages = listOf(
+            LoginStage.MICROSOFT_DEVICE_CODE to "login.live.com",
+            LoginStage.MICROSOFT_TOKEN to "login.live.com",
+            LoginStage.XBOX_LIVE to "device.auth.xboxlive.com",
+            LoginStage.XBOX_SECURITY_TOKEN to "sisu.xboxlive.com",
+            LoginStage.MINECRAFT_LOGIN to "api.minecraftservices.com"
+        )
+        stages.forEachIndexed { index, (stage, host) ->
+            var n = 0
+            val client = mock {
+                val step = n++
+                if (step == index) {
+                    val body = when (stage) {
+                        LoginStage.XBOX_SECURITY_TOKEN -> """{"XErr":2148916233,"Message":"private"}"""
+                        LoginStage.MICROSOFT_TOKEN -> """{"error":"access_denied","error_description":"private"}"""
+                        else -> """{"error":"private","errorMessage":"private","error_description":"private"}"""
+                    }
+                    401 to body
+                } else 200 to if (step == 0) device else success(it.getURL().host)
+            }
+            val failure = assertThrows(AccountLoginException::class.java) {
+                runBlocking { exchangeJavaSession(null, { _, _ -> }, {}, client) }
+            }
+            val api = failure.error as LoginError.Api
+            assertEquals(stage, api.stage)
+            assertEquals(401, api.httpStatus)
+            assertEquals(host, api.response.path)
+            assertFalse(failure.toString().contains("private"))
+            assertNull(failure.cause)
+            assertEquals(index + 1, n)
+            if (index == 3) assertEquals("2148916233", api.response.code)
+            if (index == 1) assertEquals("access_denied", api.response.code)
+        }
+    }
+
+    @Test fun downstreamRejectionsDoNotEchoBodies() {
+        for (stage in listOf(LoginStage.MINECRAFT_ENTITLEMENTS, LoginStage.MINECRAFT_PROFILE)) {
+            val failure = assertThrows(AccountLoginException::class.java) {
+                runBlocking {
+                    minecraftStep<Unit>(stage) {
+                        throw AccountLoginException(LoginError.Api(stage, 401, LoginApiError(message = "private")))
+                    }
+                }
+            }
+            assertEquals(LoginError.Api(stage, 401, LoginApiError(path = "api.minecraftservices.com")), failure.error)
+        }
+    }
+
+    @Test fun browserReturnDeliversQueuedErrorOnce() = runBlocking {
+        val model = ErrorViewModel()
+        val message = ErrorViewModel.ThrowableMessage(androidText("Login"), androidText("401"))
+        model.showError(message) // No STARTED collector while browser is open.
+        assertEquals(message, withTimeout(2000) { model.errorEvents.first() })
+        val next = message.copy(message = androidText("Next"))
+        model.showError(next)
+        assertEquals(next, withTimeout(2000) { model.errorEvents.first() })
+    }
+
+    @Test fun pendingThenApprovedPublishesBeforeCosmetics() = runBlocking {
+        var calls = 0
+        val client = mock {
+            when (++calls) {
+                1 -> 200 to device
+                2 -> 400 to """{"error":"authorization_pending","error_description":"pending"}"""
+                else -> 200 to success(it.getURL().host)
+            }
+        }
+        val grant = exchangeJavaSession(null, { _, _ -> }, {}, client)
+        assertEquals("game", grant.first.accessToken)
+        assertEquals(JAVA_BINDING + "rotated", grant.second)
+        assertEquals(6, calls)
+        var saved = false
+        persistMicrosoftLogin({ yield(); saved = true }, { saved })
+        assertTrue(saved)
+    }
+
+    @Test fun failedSaveOrMissingPublicationNeverReportsSuccess() {
+        for (failSave in listOf(true, false)) {
+            val failure = assertThrows(AccountLoginException::class.java) {
+                runBlocking { persistMicrosoftLogin({ if (failSave) error("private") }, { false }) }
+            }
+            assertTrue(failure.error is LoginError.Local)
+            assertFalse(failure.toString().contains("private"))
+        }
     }
 }

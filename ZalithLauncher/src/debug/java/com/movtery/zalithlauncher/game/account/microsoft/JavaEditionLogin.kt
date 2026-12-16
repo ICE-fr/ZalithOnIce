@@ -12,6 +12,9 @@ import net.raphimc.minecraftauth.MinecraftAuth
 import net.raphimc.minecraftauth.java.JavaAuthManager
 import net.raphimc.minecraftauth.msa.exception.MsaRequestException
 import net.raphimc.minecraftauth.msa.service.impl.DeviceCodeMsaAuthService
+import com.movtery.zalithlauncher.game.account.LoginApiError
+import net.raphimc.minecraftauth.util.http.exception.ApiHttpRequestException
+import net.raphimc.minecraftauth.xbl.exception.XblRequestException
 import java.net.URI
 
 // Only the debug source set can initiate a Java Edition default session.
@@ -48,34 +51,71 @@ internal suspend fun javaEditionLogin(
     showCode: (String, String) -> Unit,
     update: (AsyncStatus) -> Unit
 ): Account {
-    val session = try {
-        val manager = javaSession(stored, showCode)
+    val session = exchangeJavaSession(stored, showCode, update, MinecraftAuth.createHttpClient())
+    currentCoroutineContext().ensureActive()
+    return verifiedAccount(session.first, session.second, session.third, update)
+}
+
+private val safeCodes = setOf(
+    "invalid_grant", "invalid_client", "unauthorized_client", "invalid_scope", "access_denied",
+    "authorization_declined", "expired_token", "bad_verification_code", "slow_down",
+    "ForbiddenOperationException", "NOT_FOUND", "FORBIDDEN", "UNAUTHORIZED"
+)
+
+internal suspend fun exchangeJavaSession(
+    stored: String?,
+    showCode: (String, String) -> Unit,
+    update: (AsyncStatus) -> Unit,
+    client: HttpClient
+): Triple<MinecraftAuthResponse, String, String> {
+    var stage = if (stored == null) LoginStage.MICROSOFT_DEVICE_CODE else LoginStage.MICROSOFT_TOKEN
+    var host = "login.live.com"
+    try {
+        val manager = javaSession(stored, { code, url ->
+            showCode(code, url)
+            stage = LoginStage.MICROSOFT_TOKEN
+        }, client)
+        // Resolve the same cached holders in dependency order so a failed request
+        // is attributed to its actual service, including non-HTTP failures.
+        stage = LoginStage.XBOX_LIVE
+        host = "device.auth.xboxlive.com"
+        update(AsyncStatus.GETTING_XBL_TOKEN)
+        runInterruptible(Dispatchers.IO) { manager.xblDeviceToken.upToDate }
+        stage = LoginStage.XBOX_SECURITY_TOKEN
+        host = "sisu.xboxlive.com"
+        update(AsyncStatus.GETTING_XSTS_TOKEN)
+        val xsts = runInterruptible(Dispatchers.IO) { manager.javaXstsToken.upToDate }
+        stage = LoginStage.MINECRAFT_LOGIN
+        host = "api.minecraftservices.com"
         update(AsyncStatus.AUTHENTICATE_MINECRAFT)
-        runInterruptible(Dispatchers.IO) {
-            val token = manager.minecraftToken.upToDate
-            val seconds = (token.expireTimeMs - System.currentTimeMillis()) / 1000
-            require(seconds in 1..Int.MAX_VALUE.toLong() && token.token.isNotBlank())
-            require(token.type.equals("Bearer", true))
-            val refresh = manager.msaToken.cached.refreshToken
-                ?: stored?.removePrefix(JAVA_BINDING)
-            require(!refresh.isNullOrBlank())
-            Triple(MinecraftAuthResponse(token.token, expiresIn = seconds.toInt()),
-                JAVA_BINDING + refresh, manager.javaXstsToken.upToDate.userHash)
-        }
+        val token = runInterruptible(Dispatchers.IO) { manager.minecraftToken.upToDate }
+        val seconds = (token.expireTimeMs - System.currentTimeMillis()) / 1000
+        require(seconds in 1..Int.MAX_VALUE.toLong() && token.token.isNotBlank())
+        require(token.type.equals("Bearer", true))
+        val refresh = manager.msaToken.cached.refreshToken ?: stored?.removePrefix(JAVA_BINDING)
+        require(!refresh.isNullOrBlank())
+        return Triple(MinecraftAuthResponse(token.token, expiresIn = seconds.toInt()),
+            JAVA_BINDING + refresh, xsts.userHash)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
         currentCoroutineContext().ensureActive()
         if (e is AccountLoginException) throw e
-        if (e is MsaRequestException && e.error == "invalid_grant") {
+        if (stored != null && e is MsaRequestException && e.error == "invalid_grant") {
             throw AccountLoginException(LoginError.CredentialsExpired(LoginStage.MICROSOFT_TOKEN))
         }
-        // Library exceptions may include complete response bodies.
-        val status = (e as? HttpRequestException)?.response?.statusCode
-        val message = if (status != null) "MinecraftAuth request rejected (HTTP $status)."
-            else "MinecraftAuth sign-in failed or expired. Try again."
-        throw AccountLoginException(LoginError.Local(LoginStage.MICROSOFT_TOKEN, message))
+        // Do not propagate library messages, URLs, arbitrary error codes or causes.
+        if (e is HttpRequestException) {
+            val code = when (e) {
+                is XblRequestException -> e.errorCode.takeIf {
+                    it == 2148916227L || it == 2148916229L || it in 2148916233L..2148916238L
+                }?.toString()
+                is ApiHttpRequestException -> e.error.takeIf { it in safeCodes }
+                else -> null
+            }
+            throw AccountLoginException(LoginError.Api(stage, e.response.statusCode,
+                LoginApiError(code = code, path = host)))
+        }
+        throw AccountLoginException(LoginError.Local(stage, "MinecraftAuth failed at $stage ($host)."))
     }
-    currentCoroutineContext().ensureActive()
-    return verifiedAccount(session.first, session.second, session.third, update)
 }

@@ -46,6 +46,8 @@ import com.movtery.zalithlauncher.viewmodel.ErrorViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -124,8 +126,9 @@ fun microsoftLogin(
                         loginContext.ensureActive()
                         presentCode(code, url)
                     }
-                }) {
-                    task.updateMessage(androidText(R.string.account_microsoft_authenticate_minecraft))
+                }) { stage ->
+                    Logger.debug(TAG, "Microsoft login stage: $stage")
+                    updateMicrosoftStatus(stage, task::updateProgress, task::updateMessage)
                 }
             } else {
                 val deviceCode = fetchDeviceCodeResponse(coroutineContext)
@@ -163,15 +166,25 @@ fun microsoftLogin(
             }
             coroutineContext.ensureActive()
             task.updateMessage(androidText(R.string.account_logging_in_saving))
-            account.downloadYggdrasil()
-            AccountsManager.suspendSaveAccount(account)
+            persistMicrosoftLogin(
+                save = { AccountsManager.suspendSaveAccount(account) },
+                published = {
+                    AccountsManager.accountsFlow.value.any {
+                        it.uniqueUUID == account.uniqueUUID && it.profileId == account.profileId &&
+                            it.accessToken == account.accessToken && it.refreshToken == account.refreshToken
+                    }
+                }
+            )
             AccountsManager.markSessionValidated(account)
-            Logger.info(TAG, "Microsoft account login successful: ${account.username}")
+            Logger.info(TAG, "Microsoft account saved and published")
+            AccountsManager.loadLoginCosmetics(account)
             onSuccess()
         },
         onError = { th ->
             if (th !is CancellationException) {
-                Logger.error(TAG, "Microsoft account login failed: ${th::class.simpleName}")
+                val error = (th as? AccountLoginException)?.error
+                val status = (error as? LoginError.Api)?.httpStatus
+                Logger.error(TAG, "Microsoft login failed at ${error?.stage}, HTTP ${status ?: "n/a"}")
                 submitError(
                     ErrorViewModel.ThrowableMessage(
                         title = androidText(R.string.account_logging_in_failed),
@@ -196,31 +209,56 @@ private suspend fun microsoftAuth(
     updateMessage: (AndroidStringText?) -> Unit,
 ): Account {
     return microsoftAuthAsync(authType, refreshToken, accessToken) { asyncStatus ->
-        when (asyncStatus) {
-            AsyncStatus.GETTING_ACCESS_TOKEN -> {
-                updateProgress(0.25f)
-                updateMessage(androidText(R.string.account_microsoft_getting_access_token))
-            }
-            AsyncStatus.GETTING_XBL_TOKEN -> {
-                updateProgress(0.4f)
-                updateMessage(androidText(R.string.account_microsoft_getting_xbl_token))
-            }
-            AsyncStatus.GETTING_XSTS_TOKEN -> {
-                updateProgress(0.55f)
-                updateMessage(androidText(R.string.account_microsoft_getting_xsts_token))
-            }
-            AsyncStatus.AUTHENTICATE_MINECRAFT -> {
-                updateProgress(0.7f)
-                updateMessage(androidText(R.string.account_microsoft_authenticate_minecraft))
-            }
-            AsyncStatus.VERIFY_GAME_OWNERSHIP -> {
-                updateProgress(0.85f)
-                updateMessage(androidText(R.string.account_microsoft_verify_game_ownership))
-            }
-            AsyncStatus.GETTING_PLAYER_PROFILE -> {
-                updateProgress(1f)
-                updateMessage(androidText(R.string.account_microsoft_getting_player_profile))
-            }
+        updateMicrosoftStatus(asyncStatus, updateProgress, updateMessage)
+    }
+}
+
+private fun updateMicrosoftStatus(
+    asyncStatus: AsyncStatus,
+    updateProgress: (Float) -> Unit,
+    updateMessage: (AndroidStringText?) -> Unit
+) {
+    when (asyncStatus) {
+        AsyncStatus.GETTING_ACCESS_TOKEN -> {
+            updateProgress(0.25f)
+            updateMessage(androidText(R.string.account_microsoft_getting_access_token))
+        }
+        AsyncStatus.GETTING_XBL_TOKEN -> {
+            updateProgress(0.4f)
+            updateMessage(androidText(R.string.account_microsoft_getting_xbl_token))
+        }
+        AsyncStatus.GETTING_XSTS_TOKEN -> {
+            updateProgress(0.55f)
+            updateMessage(androidText(R.string.account_microsoft_getting_xsts_token))
+        }
+        AsyncStatus.AUTHENTICATE_MINECRAFT -> {
+            updateProgress(0.7f)
+            updateMessage(androidText(R.string.account_microsoft_authenticate_minecraft))
+        }
+        AsyncStatus.VERIFY_GAME_OWNERSHIP -> {
+            updateProgress(0.85f)
+            updateMessage(androidText(R.string.account_microsoft_verify_game_ownership))
+        }
+        AsyncStatus.GETTING_PLAYER_PROFILE -> {
+            updateProgress(1f)
+            updateMessage(androidText(R.string.account_microsoft_getting_player_profile))
+        }
+    }
+}
+
+internal suspend fun persistMicrosoftLogin(save: suspend () -> Unit, published: () -> Boolean) {
+    currentCoroutineContext().ensureActive()
+    // Once Room starts committing, finish publishing even if the caller leaves.
+    withContext(NonCancellable) {
+        try {
+            save()
+            check(published())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            throw AccountLoginException(LoginError.Local(
+                message = "Microsoft account storage or account list refresh failed. Please sign in again."
+            ))
         }
     }
 }
