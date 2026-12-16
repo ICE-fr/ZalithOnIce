@@ -209,6 +209,12 @@ androidComponents {
     }
 }
 
+// GameVersionNumber reads the packaged asset through Class.getResourceAsStream.
+val versionTestResources = tasks.register<Sync>("prepareVersionTestResources") {
+    from("src/main") { include("assets/game/versions.txt") }
+    into(layout.buildDirectory.dir("generated/versionTestResources"))
+}
+
 android {
     namespace = zalithPackageName
     compileSdk {
@@ -305,6 +311,7 @@ android {
         buildConfig = true
         prefab = true
     }
+    sourceSets.getByName("test").resources.srcDir(versionTestResources)
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
