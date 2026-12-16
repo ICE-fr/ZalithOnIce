@@ -293,6 +293,7 @@ class ContentManagerTest {
         //文件被删除，列表局部移除，加载状态全程保持 None
         assertFalse(a.exists())
         assertEquals(setOf("b.jar", "c.jar"), manager.allItems.value.map { it.file.name }.toSet())
+        manager.awaitFilteredNames(listOf("b.jar", "c.jar"))
         assertEquals(listOf("b.jar", "c.jar"), manager.filteredNames())
         assertTrue(manager.selected.value.isEmpty())
         assertEquals(LoadingState.None, manager.loadingState.value)
