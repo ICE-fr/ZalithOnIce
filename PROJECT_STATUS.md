@@ -283,3 +283,12 @@ Initial Actions snapshot for these branches showed seven queued, seven running a
 ### Hosted regression diagnostics
 
 **Agent** — Verified 15c9f26c29e6c18ec2617c22cb77785ddc54832e on the remote. The SDK retry installed 36.0.0 and passed all six package checks. Hosted run 49721655671 built and verified ARM64, then failed host regressions. Both gh run view --log-failed and the REST download encountered HTTP 403 at the log host. No specific failed assertion was visible. Added .github/scripts/report-tests.py and a failure-only build.yml step at 7c63f084b9e08f85d1580c37405add9da3ba8925 to report test names, exception types and locations without raw messages or output. Checked 15 historical failures, no annotations on passing XML and clean actionlint. The original Gradle exit status remains authoritative.
+
+
+## Device testing blocker — Microsoft login
+
+**User report:** Installed debug candidate; Microsoft device-code request returns HTTP 400 before sign-in.
+
+**ChatGPT audit:** Integration build.yml injects an empty OAUTH_CLIENT_ID for debug jobs. gradle.properties has no default oauth_client_id; getKeyFromLocal accepts empty env values; MicrosoftAuthenticator sends BuildKeys.OAUTH_CLIENT_ID. Missing client ID is the leading diagnosis; exact server error remains unverified.
+
+**Codex task (P0):** Fix debug authentication configuration. Inspect latest branch, handle blank env values, permit a project-owned authorized Microsoft public-client application ID for debug builds (device code, supported personal accounts and Minecraft service access), and provide clear missing-configuration diagnostics. Add regression tests. Do not use third-party client IDs, request passwords, leak tokens, or bypass ownership checks. Report any registration/approval required from user. Rebuild and verify CI; device login requires user testing. Keep main untouched, update this record, commit and push.
