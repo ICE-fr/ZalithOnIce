@@ -2,6 +2,11 @@ name: Build APK
 
 on:
   workflow_dispatch:
+    inputs:
+      variant:
+        type: choice
+        default: Debug
+        options: [Debug, Release]
   workflow_call:
     inputs:
       variant:
@@ -25,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        arch: ["arm64"]
+        arch: ${{ fromJSON(inputs.variant == 'Release' && '["all","arm","arm64","x86","x86_64"]' || '["arm64"]') }}
       fail-fast: false
 
     env:
@@ -70,26 +75,23 @@ jobs:
       - name: Install cargo-ndk
         run: |
           version="4.1.2"
-          curl -sL "https://github.com/bbqsrc/cargo-ndk/releases/download/v${version}/cargo-ndk-x86_64-unknown-linux-gnu-v${version}.tgz" |
-            tar xz -C "$HOME/.cargo/bin" --strip-components=1
-          chmod +x "$HOME/.cargo/bin"/cargo-ndk*
+          archive="$RUNNER_TEMP/cargo-ndk.tgz"
+          curl -fsSL --retry 3 "https://github.com/bbqsrc/cargo-ndk/releases/download/v${version}/cargo-ndk-x86_64-unknown-linux-gnu-v${version}.tgz" -o "$archive"
+          echo "9451622c4567e8abb2c8005001855e32901c0b716ccdd3a173a4375fd03426e1  $archive" | sha256sum -c -
+          tar xzf "$archive" -C "$HOME/.cargo/bin" --strip-components=1
           cargo ndk --version
 
-      - name: Setup Android NDK
+      - name: Install launcher and PetLib SDK components
         run: |
-          ndk=$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1)
-          if [ -z "$ndk" ] || [ ! -f "$ndk/source.properties" ]; then
-            sdkmanager --install "ndk;27.0.12077973"
-            ndk=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)
-          fi
-          echo "Using NDK at $ndk"
-          test -f "$ndk/source.properties"
-          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          sdkmanager --install "platforms;android-37.0" "platforms;android-37.2" "build-tools;37.0.0" "ndk;25.2.9519653" "ndk;27.0.12077973"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
 
       - name: Build APK for ${{ matrix.arch }}
         run: |
           chmod +x gradlew
-          ./gradlew ZalithLauncher:assemble${{ inputs.variant }} -Darch=${{ matrix.arch }}
+          ./gradlew "ZalithLauncher:assemble$VARIANT" -Darch=${{ matrix.arch }}
+        env:
+          VARIANT: ${{ inputs.variant }}
 
       - name: Upload Release APK for ${{ matrix.arch }}
         if: inputs.variant == 'Release'
