@@ -214,6 +214,9 @@ val versionTestResources = tasks.register<Sync>("prepareVersionTestResources") {
     from("src/main") { include("assets/game/versions.txt") }
     into(layout.buildDirectory.dir("generated/versionTestResources"))
 }
+tasks.withType<Test>().configureEach {
+    classpath += files(versionTestResources)
+}
 
 android {
     namespace = zalithPackageName
@@ -311,7 +314,6 @@ android {
         buildConfig = true
         prefab = true
     }
-    sourceSets.getByName("test").resources.srcDir(versionTestResources)
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
