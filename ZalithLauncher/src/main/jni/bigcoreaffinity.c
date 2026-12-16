@@ -11,45 +11,61 @@
 #include <stdlib.h>
 #include <sched.h>
 #include <string.h>
+#include <errno.h>
 
 #define FREQ_MAX 256
+
 void bigcore_format_cpu_path(char* buffer, unsigned int cpu_core) {
-    snprintf(buffer, PATH_MAX, "/sys/devices/system/cpu/cpu%i/cpufreq/cpuinfo_max_freq", cpu_core);
+    snprintf(buffer, PATH_MAX, "/sys/devices/system/cpu/cpu%u/cpufreq/cpuinfo_max_freq", cpu_core);
 }
 
-void bigcore_set_affinity() {
+static unsigned long read_frequency(unsigned int cpu) {
     char path_buffer[PATH_MAX];
     char freq_buffer[FREQ_MAX];
-    char* discard;
-    unsigned long core_freq;
+    bigcore_format_cpu_path(path_buffer, cpu);
+    int fd = open(path_buffer, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    ssize_t count = read(fd, freq_buffer, sizeof(freq_buffer) - 1);
+    close(fd);
+    if (count <= 0 || count == FREQ_MAX - 1) return 0;
+    if (freq_buffer[count - 1] == '\n') --count;
+    freq_buffer[count] = '\0';
+    if (freq_buffer[0] < '0' || freq_buffer[0] > '9') return 0;
+
+    char *end;
+    errno = 0;
+    unsigned long freq = strtoul(freq_buffer, &end, 10);
+    return errno == 0 && end == freq_buffer + count ? freq : 0;
+}
+
+// Threads inherit their parent's mask. Never narrow it to a lone prime core,
+// or infer a cluster from an incomplete view of the allowed CPUs.
+static int select_cluster(const cpu_set_t *allowed, cpu_set_t *target,
+                          unsigned long (*frequency)(unsigned int)) {
     unsigned long max_freq = 0;
-    unsigned int corecnt = 0;
-    unsigned int big_core_id = 0;
-    while(1) {
-        bigcore_format_cpu_path(path_buffer, corecnt);
-        int corefreqfd = open(path_buffer, O_RDONLY);
-        if(corefreqfd != -1) {
-            ssize_t read_count = read(corefreqfd, freq_buffer, FREQ_MAX);
-            close(corefreqfd);
-            freq_buffer[read_count] = 0;
-            core_freq = strtoul(freq_buffer, &discard, 10);
-            if(core_freq >= max_freq) {
-                max_freq = core_freq;
-                big_core_id = corecnt;
-            }
-        }else{
-            break;
+    CPU_ZERO(target);
+    for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+        if (!CPU_ISSET(cpu, allowed)) continue;
+        unsigned long freq = frequency(cpu);
+        if (!freq) return 0;
+        if (freq > max_freq) {
+            CPU_ZERO(target);
+            max_freq = freq;
         }
-        corecnt++;
+        if (freq == max_freq) CPU_SET(cpu, target);
     }
-    printf("bigcore: big CPU number is %u, frequency %lu Hz\n", big_core_id, max_freq);
-    cpu_set_t bigcore_affinity_set;
-    CPU_ZERO(&bigcore_affinity_set);
-    CPU_SET_S(big_core_id, CPU_SETSIZE, &bigcore_affinity_set);
-    int result = sched_setaffinity(0, CPU_SETSIZE, &bigcore_affinity_set);
-    if(result != 0) {
-        printf("bigcore: setting affinity failed: %s\n", strerror(result));
-    }else{
-        printf("bigcore: forced current thread onto big core\n");
+    return CPU_COUNT(target) >= 2 && !CPU_EQUAL(allowed, target);
+}
+
+void bigcore_set_affinity(void) {
+    cpu_set_t allowed, target;
+    CPU_ZERO(&allowed);
+    if (sched_getaffinity(0, sizeof(allowed), &allowed) != 0) {
+        printf("bigcore: reading affinity failed: %s\n", strerror(errno));
+        return;
+    }
+    if (!select_cluster(&allowed, &target, read_frequency)) return;
+    if (sched_setaffinity(0, sizeof(target), &target) != 0) {
+        printf("bigcore: setting affinity failed: %s\n", strerror(errno));
     }
 }
