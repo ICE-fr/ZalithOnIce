@@ -117,6 +117,10 @@ jobs:
           python3 -B -m unittest discover -s tools/benchmark
           bash gradlew testDebugUnitTest -Darch=arm64 --continue
 
+      - name: Annotate failed host tests
+        if: failure() && inputs.variant == 'Debug'
+        run: python3 .github/scripts/report-tests.py
+
       - name: Upload Release APK for ${{ matrix.arch }}
         if: inputs.variant == 'Release'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
