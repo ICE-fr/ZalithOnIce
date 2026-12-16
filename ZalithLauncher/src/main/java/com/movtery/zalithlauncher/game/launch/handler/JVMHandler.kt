@@ -40,9 +40,9 @@ import com.movtery.zalithlauncher.viewmodel.EventViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.locks.LockSupport
 
 private const val TAG = "JVMHandler"
 
@@ -100,7 +100,8 @@ class JVMHandler(
                         surface.unlockCanvasAndPost(canvas)
                     }
                     // The embedded VM can be unavailable during startup. Only back off on empty polls.
-                    if (frameLength <= 0) delay(16)
+                    // Do not suspend here. The Cacio bridge caches a thread-bound JNIEnv.
+                    if (frameLength <= 0) LockSupport.parkNanos(16_000_000L)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
