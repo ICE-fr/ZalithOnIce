@@ -255,3 +255,11 @@ An explicit atomic push of the 16 feature and validation refs using `git push --
 - `ice293/touch` — `a35bbbd74da4bca1cdb1164cbf8e92553d74f7c6`
 - `ice293/upload-tests` — `73a3d2d09efadf16a630b344f2ad23c96b3c209d`
 - `ice293/validation` — `5475997fa0eb5e6cbd31d0c4299dcf49920fef87`
+
+### Integration publication and open work
+
+**Agent** — Commit `a88d41d4df05a7abe98212fa688924c6cac53a8f` added this record and AGENTS.md on ice293/integration. Its explicit push succeeded. Compared `git for-each-ref` against a fresh `git ls-remote --heads origin`. All 17 branch hashes matched, with no authentication or push blocker. The record-only follow-up commit is identifiable by `git log -1 -- PROJECT_STATUS.md` and its SHA belongs in the next entry. No application changes or new local build during publication.
+
+Initial Actions snapshot for these branches showed seven queued, seven running and three failed. Failures were ci (49720655256), native-checks (49720655445) and [full-validation](https://github.com/ICE-fr/ZalithOnIce/actions/runs/49720655598). Job 153163146433 failed at the SDK installation step with exit 127. This suggests a missing command. The raw job log request returned HTTP 403, so the exact cause remains unconfirmed. Inspect the runner's SDK Manager location, PATH and package availability before changing CI. Recheck later runs separately. Local success does not establish hosted CI success.
+
+**Pending** — Coordinate with the scheduled task before further edits. Review the affected branches and address hosted CI. Run the [Poco F6 acceptance plan](DEVELOPMENT_PROGRESS.md#poco-f6-acceptance-plan) after integration, including cold and warm startup, heap and GC, 30-minute frame intervals, input latency, thermal throttling, battery, renderer and mod compatibility, AWT, touch and surface recreation. Record baseline and candidate settings and raw measurements. Direct Vulkan tuning, driver-specific pacing and GC policy remain deferred. No on-device claims, main merge or release.
