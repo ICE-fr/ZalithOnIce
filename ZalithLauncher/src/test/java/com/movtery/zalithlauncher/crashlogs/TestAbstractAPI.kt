@@ -21,20 +21,41 @@ package com.movtery.zalithlauncher.crashlogs
 import com.movtery.zalithlauncher.crashlogs.platform.MCLogsAPI
 import com.movtery.zalithlauncher.crashlogs.platform.MirroredAPI
 import kotlinx.coroutines.runBlocking
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.URI
+import java.net.URLDecoder
+import java.util.concurrent.TimeUnit
 
 class TestAbstractAPI {
-    @Test
-    fun testMirroredAPI() {
-        runBlocking {
-            MirroredAPI.onUpload("TEST CONTENT")
-        }
-    }
+    @Test fun testMirroredAPI() = checkUpload(MirroredAPI, "api.logshare.cn")
+    @Test fun testMCLogsAPI() = checkUpload(MCLogsAPI, "api.mclo.gs")
 
-    @Test
-    fun testMCLogsAPI() {
-        runBlocking {
-            MCLogsAPI.onUpload("TEST CONTENT")
+    private fun checkUpload(provider: AbstractAPI, host: String) {
+        val endpoint = URI(provider.api)
+        assertEquals("https", endpoint.scheme)
+        assertEquals(host, endpoint.host)
+        assertEquals("/1/log", endpoint.path)
+        val content = "TEST + & CONTENT\n雪"
+        MockWebServer().use { server ->
+            server.start()
+            val local = object : AbstractAPI(server.url(endpoint.path).toString(), provider.root) {}
+            server.enqueue(MockResponse.Builder().body("""{"success":true,"id":"abc"}""").build())
+            val response = runBlocking { local.onUpload(content) }
+            assertTrue(response.success)
+            assertEquals("abc", response.id)
+            val request = requireNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+            assertEquals("POST", request.method)
+            assertEquals(endpoint.path, request.url.encodedPath)
+            assertEquals("content=$content", URLDecoder.decode(requireNotNull(request.body).utf8(), "UTF-8"))
+        }
+
+        // Keep the live smoke test explicit. Ordinary unit runs never publish logs.
+        if (System.getenv("ZALITH_LIVE_LOG_TESTS") == "1") {
+            assertTrue(runBlocking { provider.onUpload("TEST CONTENT") }.success)
         }
     }
 }
