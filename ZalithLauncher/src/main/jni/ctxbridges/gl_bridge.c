@@ -74,8 +74,8 @@ static void gl4esi_get_display_dimensions(int* width, int* height) {
 }
 
 gl_render_window_t* gl_init_context(gl_render_window_t *share) {
-    gl_render_window_t* bundle = malloc(sizeof(gl_render_window_t));
-    memset(bundle, 0, sizeof(gl_render_window_t));
+    gl_render_window_t* bundle = calloc(1, sizeof(*bundle));
+    if (bundle == NULL) return NULL;
     EGLint egl_attributes[] = { EGL_BLUE_SIZE, 8,
                     EGL_GREEN_SIZE, 8,
                     EGL_RED_SIZE, 8,
@@ -89,7 +89,7 @@ gl_render_window_t* gl_init_context(gl_render_window_t *share) {
                     };
     EGLint num_configs = 0;
 
-    if (eglChooseConfig_p(g_EglDisplay, egl_attributes, NULL, 0, &num_configs) != EGL_TRUE)
+    if (eglChooseConfig_p(g_EglDisplay, egl_attributes, &bundle->config, 1, &num_configs) != EGL_TRUE)
     {
         __android_log_print(ANDROID_LOG_ERROR, g_LogTag, "eglChooseConfig_p() failed: %04x",
                             eglGetError_p());
@@ -105,13 +105,13 @@ gl_render_window_t* gl_init_context(gl_render_window_t *share) {
         return NULL;
     }
 
-    eglChooseConfig_p(g_EglDisplay, egl_attributes, &bundle->config, 1, &num_configs);
     eglGetConfigAttrib_p(g_EglDisplay, bundle->config, EGL_NATIVE_VISUAL_ID, &bundle->format);
 
     {
         EGLBoolean bindResult;
 
-        if (!strncmp(getenv("POJAV_RENDERER"), "opengles3_desktopgl", 19))
+        const char *renderer = getenv("POJAV_RENDERER");
+        if (renderer != NULL && !strncmp(renderer, "opengles3_desktopgl", 19))
         {
             printf("EGLBridge: Binding to OpenGL\n");
             bindResult = eglBindAPI_p(EGL_OPENGL_API);
@@ -119,7 +119,7 @@ gl_render_window_t* gl_init_context(gl_render_window_t *share) {
             printf("EGLBridge: Binding to OpenGL ES\n");
             bindResult = eglBindAPI_p(EGL_OPENGL_ES_API);
         }
-        if (!bindResult) printf("EGLBridge: bind failed: %p\n", eglGetError_p());
+        if (!bindResult) printf("EGLBridge: bind failed: %04x\n", eglGetError_p());
     }
 
     const char *libgl_es_str = getenv("LIBGL_ES");
@@ -165,8 +165,9 @@ void gl_swap_surface(gl_render_window_t* bundle) {
      * to set the bloody height and width to their proper values. They just do it, instantly.
      */
     usleep(750000); // An overkill amount of time to wait for a surface to finish dying
-    int32_t nativeWindowWidth = ANativeWindow_getWidth(pojav_environ->pojavWindow);
-    int32_t nativeWindowHeight = ANativeWindow_getHeight(pojav_environ->pojavWindow);
+    ANativeWindow *window = pojav_environ->pojavWindow;
+    int32_t nativeWindowWidth = window ? ANativeWindow_getWidth(window) : 0;
+    int32_t nativeWindowHeight = window ? ANativeWindow_getHeight(window) : 0;
     if ((nativeWindowWidth > 0) || (nativeWindowHeight > 0)) {
         __android_log_print(ANDROID_LOG_INFO, g_LogTag, "Native surface dimensions (%d x %d)\n",
                             nativeWindowWidth, nativeWindowHeight);
@@ -226,6 +227,7 @@ void gl_make_current(gl_render_window_t* bundle) {
 }
 
 void gl_swap_buffers() {
+    if (currentBundle == NULL) return;
     if (currentBundle->state == STATE_RENDERER_NEW_WINDOW)
     {
         bridge_eglMakeCurrent(g_EglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
