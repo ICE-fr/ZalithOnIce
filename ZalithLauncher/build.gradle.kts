@@ -244,6 +244,7 @@ android {
 
     defaultConfig {
         buildConfigField("boolean", "USE_MINECRAFT_AUTH", providers.gradleProperty("useMinecraftAuth").orElse("true").get().toBooleanStrict().toString())
+        buildConfigField("boolean", "EXPERIMENTAL_JAVA_LOGIN", providers.gradleProperty("experimentalJavaLogin").orElse("false").get().toBooleanStrict().toString())
         applicationId = zalithPackageName
         applicationIdSuffix = ".v2"
         minSdk = 26

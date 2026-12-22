@@ -738,7 +738,7 @@ fun MicrosoftLoginMethodDialog(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        if (com.movtery.zalithlauncher.BuildConfig.DEBUG) {
+                        if (com.movtery.zalithlauncher.BuildConfig.DEBUG && com.movtery.zalithlauncher.BuildConfig.EXPERIMENTAL_JAVA_LOGIN) {
                             Text("Experimental provider · MinecraftAuth uses the official Minecraft application details. This community build is unofficial.")
                             PositionButton(
                                 modifier = Modifier.fillMaxWidth(),

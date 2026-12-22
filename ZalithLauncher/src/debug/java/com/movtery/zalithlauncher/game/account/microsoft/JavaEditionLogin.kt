@@ -51,6 +51,9 @@ internal suspend fun javaEditionLogin(
     showCode: (String, String) -> Unit,
     update: (AsyncStatus) -> Unit
 ): Account {
+    if (!com.movtery.zalithlauncher.BuildConfig.EXPERIMENTAL_JAVA_LOGIN) {
+        throw AccountLoginException(LoginError.CredentialsExpired(LoginStage.MICROSOFT_TOKEN))
+    }
     val session = exchangeJavaSession(stored, showCode, update, MinecraftAuth.createHttpClient())
     currentCoroutineContext().ensureActive()
     return verifiedAccount(session.first, session.second, session.third, update)
