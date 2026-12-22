@@ -54,6 +54,7 @@ jstring convertStringJVM(JNIEnv* srcEnv, JNIEnv* dstEnv, jstring srcStr) {
     }
     
     const char* srcStrC = (*srcEnv)->GetStringUTFChars(srcEnv, srcStr, 0);
+    if (!srcStrC) return NULL;
     jstring dstStr = (*dstEnv)->NewStringUTF(dstEnv, srcStrC);
 	(*srcEnv)->ReleaseStringUTFChars(srcEnv, srcStr, srcStrC);
     return dstStr;
@@ -150,9 +151,13 @@ JNIEnv* get_attached_env(JavaVM* jvm) {
 
 bool notifyLauncher(JNIEnv *dvm_env, int type, int actions[], int len) {
     jintArray actionArray = (*dvm_env)->NewIntArray(dvm_env, len);
+    if (!actionArray) return false;
     (*dvm_env)->SetIntArrayRegion(dvm_env, actionArray, 0, len, actions);
-    return (*dvm_env)->CallStaticBooleanMethod(dvm_env, pojav_environ->bridgeClazz,
-            pojav_environ->method_notifyLauncher, type, actionArray);
+    bool result = !(*dvm_env)->ExceptionCheck(dvm_env) &&
+        (*dvm_env)->CallStaticBooleanMethod(dvm_env, pojav_environ->bridgeClazz,
+                                           pojav_environ->method_notifyLauncher, type, actionArray);
+    (*dvm_env)->DeleteLocalRef(dvm_env, actionArray);
+    return result;
 }
 
 jintArray convertIntArrayJVM(JNIEnv* srcEnv, JNIEnv* dstEnv, jintArray srcIntArray) {
@@ -163,8 +168,9 @@ jintArray convertIntArrayJVM(JNIEnv* srcEnv, JNIEnv* dstEnv, jintArray srcIntArr
 	jsize len = (*srcEnv)->GetArrayLength(srcEnv, srcIntArray);
 	jint* srcPtr = (*srcEnv)->GetIntArrayElements(srcEnv, srcIntArray, NULL);
 
+	if (!srcPtr) return NULL;
 	jintArray dstIntArray = (*dstEnv)->NewIntArray(dstEnv, len);
-	(*dstEnv)->SetIntArrayRegion(dstEnv, dstIntArray, 0, len, srcPtr);
+	if (dstIntArray) (*dstEnv)->SetIntArrayRegion(dstEnv, dstIntArray, 0, len, srcPtr);
 
 	(*srcEnv)->ReleaseIntArrayElements(srcEnv, srcIntArray, srcPtr, JNI_ABORT);
 

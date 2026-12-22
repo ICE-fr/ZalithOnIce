@@ -37,9 +37,15 @@ static void registerFunctions(JNIEnv *env);
 
 
 JNIEXPORT jboolean JNICALL Java_org_lwjgl_glfw_CallbackBridge_nativeNotifyLauncher(JNIEnv* env, __attribute__((unused)) jclass clazz, jint type, jintArray action) {
-    TRY_ATTACH_ENV(dvm_env, pojav_environ->dalvikJavaVMPtr, "nativeNotifyLauncher failed!\n",);
-    jboolean result = (*dvm_env)->CallStaticBooleanMethod(dvm_env, pojav_environ->bridgeClazz,
-                                                          pojav_environ->method_notifyLauncher, type, convertIntArrayJVM(env, dvm_env, action));
+    TRY_ATTACH_ENV(dvm_env, pojav_environ->dalvikJavaVMPtr, "nativeNotifyLauncher failed!\n", return JNI_FALSE;);
+    jintArray converted = convertIntArrayJVM(env, dvm_env, action);
+    jboolean result = JNI_FALSE;
+    if ((!action || converted) && !(*dvm_env)->ExceptionCheck(dvm_env)) {
+        result = (*dvm_env)->CallStaticBooleanMethod(dvm_env, pojav_environ->bridgeClazz,
+                                                     pojav_environ->method_notifyLauncher, type, converted);
+    }
+    // Attached Android threads do not unwind local refs when the game JVM returns.
+    if (converted) (*dvm_env)->DeleteLocalRef(dvm_env, converted);
     if ((*dvm_env)->ExceptionCheck(dvm_env)) {
         (*dvm_env)->ExceptionDescribe(dvm_env);
         (*dvm_env)->ExceptionClear(dvm_env);
@@ -380,24 +386,28 @@ JNIEXPORT jstring JNICALL Java_org_lwjgl_glfw_CallbackBridge_nativeClipboard(JNI
     if (detachedBefore) {
         (*pojav_environ->dalvikJavaVMPtr)->AttachCurrentThread(pojav_environ->dalvikJavaVMPtr, &dalvikEnv, NULL);
     }
-    assert(dalvikEnv != NULL);
+    if (!dalvikEnv) return NULL;
     assert(pojav_environ->bridgeClazz != NULL);
     
     LOG_TO_D("Clipboard: Converting string");
-    char *copySrcC;
     jstring copyDst = NULL;
+    jstring pasteDst = NULL;
     if (copySrc) {
-        copySrcC = (char *)((*env)->GetByteArrayElements(env, copySrc, NULL));
-        copyDst = (*dalvikEnv)->NewStringUTF(dalvikEnv, copySrcC);
+        jbyte *bytes = (*env)->GetByteArrayElements(env, copySrc, NULL);
+        if (!bytes) goto cleanup;
+        copyDst = (*dalvikEnv)->NewStringUTF(dalvikEnv, (const char *)bytes);
+        (*env)->ReleaseByteArrayElements(env, copySrc, bytes, JNI_ABORT);
+        if (!copyDst) goto cleanup;
     }
 
-    LOG_TO_D("Clipboard: Calling 2nd");
-    jstring pasteDst = convertStringJVM(dalvikEnv, env, (jstring) (*dalvikEnv)->CallStaticObjectMethod(dalvikEnv, pojav_environ->bridgeClazz, pojav_environ->method_accessAndroidClipboard, action, copyDst));
-
-    if (copySrc) {
-        (*dalvikEnv)->DeleteLocalRef(dalvikEnv, copyDst);
-        (*env)->ReleaseByteArrayElements(env, copySrc, (jbyte *)copySrcC, 0);
+    jstring pasteSrc = (*dalvikEnv)->CallStaticObjectMethod(dalvikEnv, pojav_environ->bridgeClazz,
+                                                            pojav_environ->method_accessAndroidClipboard, action, copyDst);
+    if (!(*dalvikEnv)->ExceptionCheck(dalvikEnv) && pasteSrc) {
+        pasteDst = convertStringJVM(dalvikEnv, env, pasteSrc);
+        (*dalvikEnv)->DeleteLocalRef(dalvikEnv, pasteSrc);
     }
+cleanup:
+    if (copyDst) (*dalvikEnv)->DeleteLocalRef(dalvikEnv, copyDst);
     if (detachedBefore) {
         (*pojav_environ->dalvikJavaVMPtr)->DetachCurrentThread(pojav_environ->dalvikJavaVMPtr);
     }
