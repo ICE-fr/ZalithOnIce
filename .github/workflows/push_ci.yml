@@ -17,3 +17,41 @@ jobs:
     uses: ./.github/workflows/build.yml
     with:
       variant: Debug
+
+  publish-battery:
+    needs: Build
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'ICE-fr/ZalithOnIce' &&
+      github.ref == 'refs/heads/ice293/battery' &&
+      startsWith(github.event.head_commit.message, 'Publish ICE 2.9.3 battery preview 1')
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: debug apk (arm64)
+          path: candidate
+      - name: Publish the tested ARM64 preview once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apk=(candidate/*.apk)
+          test "${#apk[@]}" -eq 1
+          test -f "${apk[0]}"
+          test ! -L "${apk[0]}"
+          asset=ZalithOnIce-2.9.3-battery1-arm64-debug.apk
+          mv -- "${apk[0]}" "$asset"
+          cat > notes.md <<'NOTES'
+          ARM64 testing preview with the repository's public debug key. Use a test installation only. Verify the SHA-256 before installing. This build is debuggable and unsuitable for sensitive accounts.
+
+          Prefers a same-resolution 60 Hz mode by default, releases display requests on pause, and avoids idle log polling and unnecessary input wakeups. Renderer and VSync choices remain unchanged. Device battery life and 60 FPS stability are unmeasured.
+
+          The experimental Microsoft provider is disabled. Project-client login requires an approved application ID.
+          NOTES
+          sha256sum "$asset" >> notes.md
+          gh release create ice293-battery-1 "$asset" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --title 'ZalithOnIce 2.9.3 Battery Preview 1' --notes-file notes.md

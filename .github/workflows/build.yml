@@ -88,6 +88,9 @@ jobs:
         run: |
           gcc -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all ZalithLauncher/src/test/native/affinity_test.c -o "$RUNNER_TEMP/affinity-test"
           "$RUNNER_TEMP/affinity-test"
+          glfw=ZalithLauncher/src/main/jni/glfw
+          gcc -Wall -Wextra -Werror -O2 -std=gnu11 -I"$glfw" "$glfw/event_wait.c" ZalithLauncher/src/test/native/event_wake_test.c -Wl,--wrap=syscall -o "$RUNNER_TEMP/wake-test"
+          "$RUNNER_TEMP/wake-test"
           cargo test --locked --manifest-path PetLib/rust/Cargo.toml render::tests
 
       - name: Build ARM64 debug APK
