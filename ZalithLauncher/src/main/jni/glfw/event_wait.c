@@ -39,7 +39,11 @@ enum {
 #endif
 
 static int notify(struct gw_event_wait *events) {
-    atomic_fetch_add_explicit(&events->sequence, 1, memory_order_release);
+    /* Pair the sequentially consistent increment and load with registration
+       below. Either we see the sleeper or it sees the new sequence. */
+    atomic_fetch_add_explicit(&events->sequence, 1, memory_order_seq_cst);
+    if (atomic_load_explicit(&events->sleepers, memory_order_seq_cst) == 0)
+        return GW_EVENT_READY;
     return syscall(SYS_futex, &events->sequence, FUTEX_WAKE_PRIVATE, INT_MAX, NULL, NULL, 0) < 0
                ? GW_EVENT_PLATFORM_ERROR
                : GW_EVENT_READY;
@@ -157,19 +161,22 @@ int gw_events_wait(struct gw_event_wait *events, double seconds, bool timed) {
             remaining.tv_nsec = (sleep_until - now) % INT64_C(1000000000);
             timeout = &remaining;
         }
-        /* A post between the predicate and this syscall changes the word:
-           FUTEX_WAIT returns EAGAIN instead of losing the wakeup. No callback
-           runs while a wait lock is held. EINTR/spurious wakeups recheck state. */
-        long rc =
-            syscall(SYS_futex, &events->sequence, FUTEX_WAIT_PRIVATE, observed, timeout, NULL, 0);
-        if (timed) {
+        /* Recheck after registering so posts before registration cannot be
+           lost. The kernel checks the same word for posts after the recheck. */
+        atomic_fetch_add_explicit(&events->sleepers, 1, memory_order_seq_cst);
+        int error = 0;
+        if (atomic_load_explicit(&events->sequence, memory_order_seq_cst) == observed &&
+            syscall(SYS_futex, &events->sequence, FUTEX_WAIT_PRIVATE, observed, timeout, NULL, 0) < 0)
+            error = errno;
+        atomic_fetch_sub_explicit(&events->sleepers, 1, memory_order_seq_cst);
+        if (timed && error == ETIMEDOUT) {
             /* How far past the scheduled wake-up point the kernel actually
                returned us: the delay the next wait must pre-subtract. */
             int64_t arrived = monotonic_ns();
             if (arrived > sleep_until)
                 note_oversleep(events, arrived - sleep_until);
         }
-        if (rc < 0 && errno != EINTR && errno != EAGAIN && errno != ETIMEDOUT)
+        if (error && error != EINTR && error != EAGAIN && error != ETIMEDOUT)
             return GW_EVENT_PLATFORM_ERROR;
     }
 }

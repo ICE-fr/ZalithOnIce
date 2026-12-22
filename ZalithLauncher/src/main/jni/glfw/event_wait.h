@@ -16,6 +16,7 @@ enum {
 struct gw_event_wait {
     _Atomic uint32_t sequence;
     _Atomic uint32_t consumed;
+    _Atomic uint32_t sleepers;
     _Atomic bool active;
     uint32_t pumping;
     /* Accessed only by the waiting thread: EWMA of futex wake-up delay (ns). */
