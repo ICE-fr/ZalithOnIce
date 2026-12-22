@@ -28,6 +28,7 @@ import android.graphics.SurfaceTexture
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.SystemClock
 import android.view.Display
 import android.view.InputDevice
@@ -510,8 +511,6 @@ class VMActivity : BaseAppCompatActivity(), SurfaceTextureListener {
             addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) // 防止系统息屏
         }
 
-        getSystemService(DisplayManager::class.java)?.registerDisplayListener(displayListener, null)
-        applyMaxRefreshRatePolicy()
 
         //错误信息展示
         lifecycleScope.launch {
@@ -581,8 +580,8 @@ class VMActivity : BaseAppCompatActivity(), SurfaceTextureListener {
             ZalithLauncherTheme {
                 ObserveFullScreenSetting(RendererSettings.gameFullScreen.state)
                 //游戏内菜单切换“请求最高刷新率”后自动重应用策略
-                LaunchedEffect(RendererSettings.requestMaxRefreshRate.state) {
-                    applyMaxRefreshRatePolicy()
+                LaunchedEffect(RendererSettings.requestMaxRefreshRate.state, RendererSettings.preferSixtyHz.state) {
+                    applyDisplayPolicy()
                 }
 
                 val operation by vmViewModel.operation.collectAsStateWithLifecycle()
@@ -734,6 +733,10 @@ class VMActivity : BaseAppCompatActivity(), SurfaceTextureListener {
 
     override fun onResume() {
         super.onResume()
+        displayActive = true
+        getSystemService(DisplayManager::class.java)?.registerDisplayListener(displayListener, null)
+        if (Build.VERSION.SDK_INT >= 29) observeThermalStatus()
+        applyDisplayPolicy()
         nativeWindowFocused = 1
         nativeWindowHovered = 1
         vmViewModel.currentLayout?.session?.handler?.onResume()
@@ -742,6 +745,11 @@ class VMActivity : BaseAppCompatActivity(), SurfaceTextureListener {
     }
 
     override fun onPause() {
+        displayActive = false
+        getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayListener)
+        stopThermalObserver?.invoke()
+        stopThermalObserver = null
+        applyDisplayPolicy()
         super.onPause()
         cancelPendingSurfaceLaunch()
         nativeWindowFocused = 0
@@ -909,7 +917,6 @@ class VMActivity : BaseAppCompatActivity(), SurfaceTextureListener {
         cancelPendingSurfaceLaunch()
         availableSurfaceTexture = null
         surfaceGeneration++
-        getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(displayListener)
         stopAllService()
         vmViewModel.currentLayout?.session?.handler?.onDestroy()
         SdlBridge.reset()
@@ -997,61 +1004,56 @@ class VMActivity : BaseAppCompatActivity(), SurfaceTextureListener {
         this, flags, title, message, buttonFlags, buttonIds, buttonTexts, colors
     )
 
-    /**
-     * 已请求的目标刷新率，0 表示未请求
-     * DisplayListener 据此判断当前刷新率是否低于请求档位
-     */
-    private var requestedRefreshRate = 0f
+    private var displayActive = false
+    private var severeHeat = false
+    private var stopThermalObserver: (() -> Unit)? = null
 
-    /** 显示模式变化且当前刷新率低于请求档位时重新选档（如切换分辨率后，同分辨率的最高档位变了） */
+    @androidx.annotation.RequiresApi(29)
+    private fun observeThermalStatus() {
+        val power = getSystemService(PowerManager::class.java) ?: return
+        val listener = PowerManager.OnThermalStatusChangedListener { status ->
+            val severe = status >= PowerManager.THERMAL_STATUS_SEVERE
+            if (displayActive && severe != severeHeat) {
+                severeHeat = severe
+                applyDisplayPolicy()
+            }
+        }
+        severeHeat = power.currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE
+        power.addThermalStatusListener(mainExecutor, listener)
+        stopThermalObserver = { power.removeThermalStatusListener(listener) }
+    }
+
     private val displayListener = object : DisplayManager.DisplayListener {
         private var lastRequestAt = 0L
-
         override fun onDisplayAdded(displayId: Int) {}
-
         override fun onDisplayRemoved(displayId: Int) {}
-
         override fun onDisplayChanged(displayId: Int) {
-            if (SystemClock.uptimeMillis() - lastRequestAt < 1000L) return // 1 秒冷却防御部分 ROM 频繁回调
-            val display = currentDisplay() ?: return
-            if (
-                display.displayId != displayId ||
-                requestedRefreshRate <= 0f ||
-                display.mode.refreshRate >= requestedRefreshRate - 0.1f
-            ) return
-            lastRequestAt = SystemClock.uptimeMillis()
-            applyMaxRefreshRatePolicy()
+            if (!displayActive || currentDisplay()?.displayId != displayId) return
+            val now = SystemClock.uptimeMillis()
+            if (now - lastRequestAt < 1000L) return
+            lastRequestAt = now
+            applyDisplayPolicy()
         }
     }
 
-    /** 应用“请求最高刷新率”策略 */
-    fun applyMaxRefreshRatePolicy() {
+    private fun applyDisplayPolicy() {
+        val policy = GameDisplayPolicy.choose(displayActive,
+            RendererSettings.requestMaxRefreshRate.getValue(),
+            RendererSettings.preferSixtyHz.getValue(), severeHeat)
+        if (policy == GameDisplayPolicy.SYSTEM) return setPreferredDisplayModeId(0)
         val display = currentDisplay() ?: return
-        if (!RendererSettings.requestMaxRefreshRate.getValue()) {
-            requestedRefreshRate = 0f
-            setPreferredDisplayModeId(0)
-            return
-        }
-        val best = maxRefreshRateMode(display)
-        requestedRefreshRate = best.refreshRate
-        setPreferredDisplayModeId(best.modeId)
+        val current = display.mode
+        val best = display.supportedModes.asSequence().filter {
+            it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight &&
+                policy.accepts(it.refreshRate)
+        }.maxByOrNull { it.refreshRate }
+        setPreferredDisplayModeId(best?.modeId ?: 0)
     }
 
     /** 当前关联的 Display；API 30 前走已废弃的 getDefaultDisplay */
     private fun currentDisplay(): Display? {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display
         else @Suppress("DEPRECATION") windowManager.defaultDisplay
-    }
-
-    /** 在与当前模式同分辨率的档位中取最高刷新率档（只比同分辨率，避免选到低分辨率高刷档） */
-    private fun maxRefreshRateMode(display: Display): Display.Mode {
-        val current = display.mode
-        return display.supportedModes.fold(current) { best, mode ->
-            if (mode.physicalWidth == current.physicalWidth &&
-                mode.physicalHeight == current.physicalHeight &&
-                mode.refreshRate > best.refreshRate
-            ) mode else best
-        }
     }
 
     /** modeId 传 0 表示清除窗口的显示模式偏好 */

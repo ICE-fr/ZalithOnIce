@@ -3246,4 +3246,6 @@
     <string name="note_weaver_room_size">Room size</string>
     <!-- Parameter slider in the NoteWeaver reverb effect -->
     <string name="note_weaver_damping">Damping</string>
+    <string name="settings_renderer_sixty_title">Prefer 60 Hz</string>
+    <string name="settings_renderer_sixty_summary">Request 60 Hz at the current resolution when available. Max refresh takes priority unless the device reports severe heat. Turn both options off for system control.</string>
 </resources>

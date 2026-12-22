@@ -80,7 +80,8 @@ object RendererSettings : SettingsRegistry() {
     /**
      * 游戏运行时请求系统切换到同分辨率最高刷新率档位（关闭则回落系统自适应刷新）
      */
-    val requestMaxRefreshRate = boolSetting("requestMaxRefreshRate", true)
+    val requestMaxRefreshRate = boolSetting("requestMaxRefreshRate", false)
+    val preferSixtyHz = boolSetting("preferSixtyHz", true)
 
     /**
      * 使用系统的 Vulkan 驱动
