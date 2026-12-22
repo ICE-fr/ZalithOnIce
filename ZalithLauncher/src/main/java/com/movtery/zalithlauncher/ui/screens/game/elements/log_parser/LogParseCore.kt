@@ -33,9 +33,9 @@ object LogParseCore {
     }
 
     fun matchTime(text: String, start: Int): String? {
+        if (start >= text.length || !text[start].isDigit()) return null
         for (r in timePatterns) {
-            val m = r.find(text, start)
-            if (m != null && m.range.first == start) return m.value
+            r.matchAt(text, start)?.let { return it.value }
         }
         return null
     }

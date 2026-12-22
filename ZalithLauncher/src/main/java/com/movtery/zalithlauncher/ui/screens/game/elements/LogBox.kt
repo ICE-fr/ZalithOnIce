@@ -38,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -58,17 +59,10 @@ import com.movtery.zalithlauncher.ui.screens.game.elements.log_parser.LogHighlig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.consumeAsFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.Collections
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.time.Duration.Companion.milliseconds
 
 /** 游戏日志的最大保留行数 */
 private const val MAX_LOG_LINES = 2048
@@ -87,7 +81,7 @@ fun LogBox(
     val scrollState = rememberLazyListState()
 
     val logList = remember { mutableStateListOf<LogLine>() }
-    val buffer = remember { Collections.synchronizedList(mutableListOf<String>()) }
+    val buffer = remember(enableLog) { if (enableLog) PendingGameLogs(MAX_LOG_LINES) else null }
     //元素表示该次滚动是否使用动画，自动跟随日志的滚动不带动画
     val scrollChannel = remember { mutableStateOf<Channel<Boolean>?>(null) }
     val lineId = remember { AtomicLong(0) }
@@ -95,55 +89,29 @@ fun LogBox(
     val logHighlighter = remember { LogHighlighter() }
     var autoScrollDown by remember { mutableStateOf(true) }
 
-    val config = remember {
-        object {
-            /** 缓冲区刷新间隔，单位：ms */
-            val BUFFER_FLUSH_INTERVAL: Long = GameSettings.logBufferFlushInterval.getValue().toLong()
+    DisposableEffect(buffer) {
+        if (buffer != null) LoggerBridge.setListener(buffer::append)
+        onDispose {
+            if (buffer != null) LoggerBridge.setListener(null)
         }
     }
 
-    LaunchedEffect(enableLog) {
-        if (enableLog) {
+    LaunchedEffect(buffer) {
+        if (buffer != null) {
             scrollChannel.value = Channel(capacity = 100)
-
-            LoggerBridge.setListener { log ->
-                synchronized(buffer) {
-                    buffer.add(log)
-                }
-            }
-
+            val intervalMs = GameSettings.logBufferFlushInterval.getValue().toLong()
             launch(Dispatchers.Default) {
-                val mutex = Mutex()
-                while (isActive) {
-                    try {
-                        ensureActive()
-                        delay(config.BUFFER_FLUSH_INTERVAL.milliseconds)
-                        val pending = mutableListOf<String>()
-
-                        mutex.withLock {
-                            synchronized(buffer) {
-                                if (buffer.isNotEmpty()) {
-                                    pending.addAll(buffer)
-                                    buffer.clear()
-                                }
-                            }
-                        }
-                        if (pending.isNotEmpty()) {
-                            val lines = pending.map { raw ->
-                                LogLine(lineId.incrementAndGet(), logHighlighter.highlight(raw))
-                            }
-                            withContext(Dispatchers.Main) {
-                                logList.addAll(lines)
-                                val overflow = logList.size - MAX_LOG_LINES
-                                if (overflow > 0) logList.subList(0, overflow).clear()
-                                if (autoScrollDown) {
-                                    //尝试进行滚动
-                                    scrollChannel.value?.trySend(false)
-                                }
-                            }
-                        }
-                    } catch (_: CancellationException) {
-                        break
+                while (true) {
+                    val batch = buffer.nextBatch(intervalMs)
+                    val lines = batch.lines.map { raw ->
+                        LogLine(lineId.incrementAndGet(), logHighlighter.highlight(raw))
+                    }
+                    withContext(Dispatchers.Main) {
+                        if (batch.generation != buffer.generation) return@withContext
+                        logList.addAll(lines)
+                        val overflow = logList.size - MAX_LOG_LINES
+                        if (overflow > 0) logList.subList(0, overflow).clear()
+                        if (autoScrollDown) scrollChannel.value?.trySend(false)
                     }
                 }
             }
@@ -164,9 +132,7 @@ fun LogBox(
             }
         } else {
             scrollChannel.value = null
-            LoggerBridge.setListener(null)
             logList.clear()
-            buffer.clear()
         }
     }
 
@@ -235,10 +201,8 @@ fun LogBox(
                     //清理
                     LogBoxIconButton(
                         onClick = {
-                            synchronized(buffer) {
-                                logList.clear()
-                                buffer.clear()
-                            }
+                            buffer?.clear()
+                            logList.clear()
                         },
                         toggle = false
                     ) {
